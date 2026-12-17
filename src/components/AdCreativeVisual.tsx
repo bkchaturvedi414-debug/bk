@@ -1,0 +1,398 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Play } from 'lucide-react';
+import type { AdCreative } from '../types/ads';
+import {
+  captureFrameFromVideoElement,
+  ensureThumbnailForSource,
+  getCachedThumbnail,
+  getPlayableMediaUrl,
+  isImageDataUrlBlack,
+  isThumbKnownBroken,
+} from '../utils/mediaThumbnail';
+
+interface AdCreativeVisualProps {
+  creative: AdCreative;
+  size?: 'thumb' | 'avatar' | 'feed' | 'story';
+  isPlaying?: boolean;
+  isMuted?: boolean;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  onVideoTimeUpdate?: (currentSec: number, durationSec: number) => void;
+  onVideoEnded?: () => void;
+}
+
+export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
+  creative,
+  size = 'thumb',
+  isPlaying = false,
+  isMuted = false,
+  videoRef,
+  onVideoTimeUpdate,
+  onVideoEnded,
+}) => {
+  const customSrc =
+    size === 'avatar'
+      ? creative.customAvatarDataUrl || creative.customMediaDataUrl
+      : creative.customMediaDataUrl;
+
+  const isVideo =
+    size === 'avatar' && creative.customAvatarDataUrl
+      ? creative.customAvatarDataUrl.startsWith('data:video')
+      : creative.mediaType === 'Video' || Boolean(creative.customMediaDataUrl?.startsWith('data:video'));
+
+  const refRawUrl = creative.mediaRefId
+    ? `/api/media/${encodeURIComponent(creative.mediaRefId)}/raw`
+    : undefined;
+
+  const cacheKey = creative.mediaRefId || (customSrc ? customSrc.slice(0, 128) : '');
+
+  const [capturedThumb, setCapturedThumb] = useState<string | undefined>(() =>
+    cacheKey ? getCachedThumbnail(cacheKey) : undefined
+  );
+  const [savedThumbBroken, setSavedThumbBroken] = useState<boolean>(() =>
+    isThumbKnownBroken(creative.customThumbnailDataUrl)
+  );
+  const [thumbLoadError, setThumbLoadError] = useState(false);
+  const [mediaLoadError, setMediaLoadError] = useState(false);
+  const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
+  const thumbVideoCapturedRef = useRef(false);
+  const internalVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const assignVideoRef = (node: HTMLVideoElement | null) => {
+    internalVideoRef.current = node;
+    if (videoRef) {
+      videoRef.current = node;
+    }
+  };
+
+  useEffect(() => {
+    setMediaLoadError(false);
+    setThumbLoadError(false);
+    setHasPlayedOnce(false);
+    thumbVideoCapturedRef.current = false;
+    setSavedThumbBroken(isThumbKnownBroken(creative.customThumbnailDataUrl));
+    if (cacheKey) {
+      const cached = getCachedThumbnail(cacheKey);
+      if (cached && !isThumbKnownBroken(cached)) {
+        setCapturedThumb(cached);
+      }
+    }
+  }, [cacheKey, customSrc, creative.customThumbnailDataUrl]);
+
+  useEffect(() => {
+    return () => {
+      const v = internalVideoRef.current;
+      if (v) {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        } catch {
+          // Ignore video teardown errors
+        }
+      }
+    };
+  }, [size, customSrc, creative.mediaRefId, creative.defaultVideoUrl]);
+
+  useEffect(() => {
+    if (isPlaying) {
+      setHasPlayedOnce(true);
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (!cacheKey) return;
+    const onCaptured = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ cacheKey?: string; thumbnailDataUrl?: string }>
+      ).detail;
+      if (detail?.cacheKey === cacheKey && detail.thumbnailDataUrl) {
+        setThumbLoadError(false);
+        setCapturedThumb(detail.thumbnailDataUrl);
+      }
+    };
+    window.addEventListener('meta-ads-thumb-captured', onCaptured);
+    return () => {
+      window.removeEventListener('meta-ads-thumb-captured', onCaptured);
+    };
+  }, [cacheKey]);
+
+  // Verify saved customThumbnailDataUrl isn't a solid-black frame from an earlier browser decode glitch
+  useEffect(() => {
+    const saved = creative.customThumbnailDataUrl;
+    if (!isVideo || !saved || savedThumbBroken) return;
+    let cancelled = false;
+    void isImageDataUrlBlack(saved).then((isBlack) => {
+      if (!cancelled && isBlack) {
+        setSavedThumbBroken(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVideo, creative.customThumbnailDataUrl, savedThumbBroken]);
+
+  const validSavedThumb =
+    creative.customThumbnailDataUrl && !savedThumbBroken
+      ? creative.customThumbnailDataUrl
+      : undefined;
+
+  const isStaticPortraitFallback =
+    creative.creativeVariant === 'portrait_red' && !customSrc && !creative.mediaRefId;
+
+  const thumbSrc =
+    (size === 'avatar' &&
+    creative.customAvatarDataUrl &&
+    !creative.customAvatarDataUrl.startsWith('data:video')
+      ? creative.customAvatarDataUrl
+      : undefined) ||
+    validSavedThumb ||
+    capturedThumb ||
+    (cacheKey ? getCachedThumbnail(cacheKey) : undefined) ||
+    (!isVideo ? customSrc || refRawUrl : undefined);
+
+  const captureSource =
+    customSrc || (isVideo ? refRawUrl || creative.defaultVideoUrl : undefined);
+
+  useEffect(() => {
+    if (!isVideo || isStaticPortraitFallback || thumbSrc || !captureSource || !cacheKey) return;
+    let cancelled = false;
+    void ensureThumbnailForSource(captureSource, cacheKey).then((generated) => {
+      if (!cancelled && generated) {
+        setThumbLoadError(false);
+        setCapturedThumb(generated);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey]);
+
+  const playableVideoSrc = isVideo
+    ? customSrc
+      ? getPlayableMediaUrl(customSrc)
+      : refRawUrl
+    : undefined;
+
+  const hasCustomCreative = Boolean(customSrc || thumbSrc || creative.mediaRefId);
+
+  const tryCaptureFromVisibleVideo = (v: HTMLVideoElement) => {
+    if (thumbVideoCapturedRef.current || !cacheKey || thumbSrc) return;
+    void captureFrameFromVideoElement(v, cacheKey).then((res) => {
+      if (res?.dataUrl && !res.isBlack) {
+        thumbVideoCapturedRef.current = true;
+        setCapturedThumb(res.dataUrl);
+      }
+    });
+  };
+
+  if (hasCustomCreative) {
+    if (isVideo && (size === 'feed' || size === 'story')) {
+      if (playableVideoSrc && !mediaLoadError) {
+        return (
+          <div className="relative w-full h-full bg-[#18191a]">
+            <video
+              key={playableVideoSrc}
+              ref={assignVideoRef}
+              src={playableVideoSrc}
+              poster={thumbSrc}
+              preload="auto"
+              className="w-full h-full object-cover"
+              playsInline
+              muted={isMuted}
+              onPlay={() => setHasPlayedOnce(true)}
+              onError={() => setMediaLoadError(true)}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
+                if (!thumbSrc && v.currentTime > 0.15) {
+                  tryCaptureFromVisibleVideo(v);
+                }
+              }}
+              onEnded={onVideoEnded}
+            />
+            {!hasPlayedOnce && thumbSrc && !thumbLoadError && (
+              <img
+                src={thumbSrc}
+                alt={creative.adName}
+                referrerPolicy="no-referrer"
+                onError={() => setThumbLoadError(true)}
+                className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+              />
+            )}
+          </div>
+        );
+      }
+      if (thumbSrc && !thumbLoadError) {
+        return (
+          <img
+            src={thumbSrc}
+            alt={creative.adName}
+            referrerPolicy="no-referrer"
+            onError={() => setThumbLoadError(true)}
+            className="w-full h-full object-cover"
+          />
+        );
+      }
+    }
+
+    if ((size === 'thumb' || size === 'avatar') && thumbSrc && !thumbLoadError) {
+      return (
+        <img
+          src={thumbSrc}
+          alt={creative.adName}
+          referrerPolicy="no-referrer"
+          onError={() => setThumbLoadError(true)}
+          className="w-full h-full object-cover"
+        />
+      );
+    }
+
+    // Never render a <video> inside small thumb/avatar boxes (causes black boxes & SurfaceTexture ghosting on Firefox Android).
+    // Always show a clean static thumbnail placeholder until the JPEG frame arrives.
+    if (isVideo && (size === 'thumb' || size === 'avatar')) {
+      return (
+        <div className="w-full h-full bg-gradient-to-br from-[#dce6f5] to-[#c4d4ea] flex items-center justify-center text-[#1868db] select-none">
+          <div className="w-5 h-5 rounded-full bg-white/85 shadow-xs flex items-center justify-center">
+            <Play className="w-2.5 h-2.5 fill-current ml-0.5" />
+          </div>
+        </div>
+      );
+    }
+
+    if (!isVideo && (customSrc || thumbSrc || refRawUrl) && !mediaLoadError) {
+      return (
+        <img
+          src={customSrc || thumbSrc || refRawUrl}
+          alt={creative.adName}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+          onError={() => setMediaLoadError(true)}
+        />
+      );
+    }
+  }
+
+  // Real extracted ad video for portrait_red in feed/story preview
+  if (
+    (size === 'feed' || size === 'story') &&
+    (creative.defaultVideoUrl || creative.creativeVariant === 'portrait_red')
+  ) {
+    const videoSrc = creative.defaultVideoUrl || '/assets/asthetic_ad.mp4';
+    return (
+      <div className="relative w-full h-full bg-[#18191a]">
+        <video
+          key={videoSrc}
+          ref={assignVideoRef}
+          src={videoSrc}
+          poster="/assets/asthetic_thumb.jpg"
+          className="w-full h-full object-cover object-top select-none"
+          playsInline
+          muted={isMuted}
+          preload="metadata"
+          onPlay={() => setHasPlayedOnce(true)}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget;
+            onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
+          }}
+          onEnded={onVideoEnded}
+        />
+        {!hasPlayedOnce && (
+          <img
+            src="/assets/asthetic_thumb.jpg"
+            alt={creative.adName}
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover object-top select-none pointer-events-none"
+          />
+        )}
+      </div>
+    );
+  }
+
+  // User-provided portrait creative thumbnail & avatar
+  if (creative.creativeVariant === 'portrait_red') {
+    const assetSrc =
+      size === 'avatar' ? '/assets/asthetic_avatar.jpg' : '/assets/asthetic_thumb.jpg';
+    return (
+      <img
+        src={assetSrc}
+        alt={creative.adName}
+        referrerPolicy="no-referrer"
+        className="w-full h-full object-cover object-top select-none"
+      />
+    );
+  }
+
+  const palettes = {
+    studio_blue: {
+      bg: 'from-[#1d4ed8] via-[#1e40af] to-[#0f172a]',
+      sub: 'NEW COLLECTION',
+    },
+    minimal_dark: {
+      bg: 'from-[#1e293b] via-[#0f172a] to-[#020617]',
+      sub: 'WEEKLY BRIEF',
+    },
+    warm_editorial: {
+      bg: 'from-[#b45309] via-[#92400e] to-[#451a03]',
+      sub: 'DIRECT LINK',
+    },
+  }[
+    creative.creativeVariant === 'studio_blue' ||
+    creative.creativeVariant === 'minimal_dark' ||
+    creative.creativeVariant === 'warm_editorial'
+      ? creative.creativeVariant
+      : 'studio_blue'
+  ];
+
+  if (size === 'avatar') {
+    const initials = creative.pageName
+      .replace(/[^a-zA-Z0-9]/g, ' ')
+      .trim()
+      .slice(0, 2)
+      .toUpperCase();
+    return (
+      <div
+        className={`w-full h-full bg-gradient-to-br ${palettes.bg} flex items-center justify-center text-white font-bold text-xs tracking-tight select-none`}
+      >
+        {initials || 'AD'}
+      </div>
+    );
+  }
+
+  if (size === 'thumb') {
+    return (
+      <div
+        className={`w-full h-full bg-gradient-to-br ${palettes.bg} flex flex-col items-center justify-center p-1 text-white relative overflow-hidden select-none`}
+      >
+        <div className="w-5 h-5 rounded-full bg-white/15 border border-white/25 flex items-center justify-center mb-0.5">
+          <div className="w-2 h-2 rounded-full bg-white/90" />
+        </div>
+        <span className="text-[7px] font-bold tracking-wider uppercase leading-none opacity-95 truncate max-w-full">
+          {creative.pageName.slice(0, 8)}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`w-full h-full bg-gradient-to-br ${palettes.bg} relative overflow-hidden flex flex-col items-center justify-center p-6 text-white select-none`}
+    >
+      <div className="relative z-10 flex flex-col items-center text-center max-w-[260px]">
+        <div className="w-16 h-16 rounded-full bg-black/35 border border-white/30 flex items-center justify-center mb-3 shadow-lg">
+          <span className="text-xl font-bold tracking-tight">
+            {creative.pageName.slice(0, 2).toUpperCase()}
+          </span>
+        </div>
+        <div className="text-xs font-semibold tracking-[0.18em] uppercase text-white/80 mb-1">
+          {palettes.sub}
+        </div>
+        <div className="text-2xl font-bold tracking-tight leading-tight mb-2">
+          {creative.adName}
+        </div>
+        <p className="text-xs text-white/85 line-clamp-2 leading-relaxed">
+          {creative.primaryText || `${creative.pageName} · Official Sponsored Creative`}
+        </p>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "Ads Manager Mobile",
+  "description": "Mobile-first Meta Ads Manager dashboard for managing campaigns, ad previews, accounts, billing, and payment transactions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

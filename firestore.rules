@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'selectedAccountId', 'loggedInAccountId', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'selectedAccountId', 'loggedInAccountId', 'createdAt', 'updatedAt'
+      ])
+      && data.uid == userId
+      && isValidId(data.uid)
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      && data.displayName is string && data.displayName.size() <= 120
+      && data.selectedAccountId is string && data.selectedAccountId.size() >= 1 && data.selectedAccountId.size() <= 64 && data.selectedAccountId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.loggedInAccountId is string && data.loggedInAccountId.size() <= 64
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAccount(data, userId, accountId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'username', 'name', 'currency',
+        'availableFunds', 'spendingLimitRemaining', 'opportunityScore', 'recommendationsCount',
+        'taxBannerDismissed', 'gstNumber', 'taxVerified',
+        'businessName', 'billingAddress', 'cityState', 'country',
+        'unreadNotificationsCount', 'paymentMethods', 'notifications', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'id', 'username', 'name', 'currency',
+        'availableFunds', 'spendingLimitRemaining', 'opportunityScore', 'recommendationsCount',
+        'taxBannerDismissed', 'gstNumber', 'taxVerified',
+        'businessName', 'billingAddress', 'cityState', 'country',
+        'unreadNotificationsCount', 'paymentMethods', 'notifications', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && data.id == accountId
+      && isValidId(data.id)
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 64 && data.username.matches('^[a-z0-9_.-]+$')
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.currency in ['INR', 'USD', 'EUR', 'GBP']
+      && data.availableFunds is number && data.availableFunds >= 0
+      && data.spendingLimitRemaining is number && data.spendingLimitRemaining >= 0
+      && data.opportunityScore is number && data.opportunityScore >= 0 && data.opportunityScore <= 100
+      && data.recommendationsCount is number && data.recommendationsCount >= 0
+      && data.taxBannerDismissed is bool
+      && data.gstNumber is string && data.gstNumber.size() <= 32
+      && data.taxVerified is bool
+      && data.businessName is string && data.businessName.size() <= 160
+      && data.billingAddress is string && data.billingAddress.size() <= 240
+      && data.cityState is string && data.cityState.size() <= 120
+      && data.country is string && data.country.size() <= 80
+      && data.unreadNotificationsCount is number && data.unreadNotificationsCount >= 0
+      && data.paymentMethods is list && data.paymentMethods.size() <= 20
+      && (data.paymentMethods.size() == 0 || data.paymentMethods[0] is map)
+      && data.notifications is list && data.notifications.size() <= 20
+      && (data.notifications.size() == 0 || data.notifications[0] is map)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data, userId, campaignId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'accountId', 'name', 'status', 'objective', 'resultLabel',
+        'dailyBudget', 'startDate', 'startTime', 'optimizationGoal', 'billingEvent',
+        'adSetName', 'adSetStatus', 'adSetStartDate', 'conversionLocation',
+        'audienceSummary', 'placements', 'attributionSetting', 'creative', 'metricsByDate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'id', 'accountId', 'name', 'status', 'objective', 'resultLabel',
+        'dailyBudget', 'startDate', 'startTime', 'optimizationGoal', 'billingEvent',
+        'adSetName', 'adSetStatus', 'adSetStartDate', 'conversionLocation',
+        'audienceSummary', 'placements', 'attributionSetting', 'creative', 'metricsByDate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && data.id == campaignId
+      && isValidId(data.id)
+      && isValidId(data.accountId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+      && data.status in ['Active', 'Paused', 'Draft', 'Completed']
+      && data.objective is string && data.objective.size() <= 80
+      && data.resultLabel is string && data.resultLabel.size() <= 80
+      && data.dailyBudget is number && data.dailyBudget >= 0
+      && data.startDate is string && data.startDate.size() <= 64
+      && data.startTime is string && data.startTime.size() <= 32
+      && data.optimizationGoal is string && data.optimizationGoal.size() <= 160
+      && data.billingEvent is string && data.billingEvent.size() <= 64
+      && data.adSetName is string && data.adSetName.size() <= 160
+      && data.adSetStatus in ['Active', 'Paused', 'Draft', 'Completed']
+      && data.adSetStartDate is string && data.adSetStartDate.size() <= 64
+      && data.conversionLocation is string && data.conversionLocation.size() <= 80
+      && data.audienceSummary is string && data.audienceSummary.size() <= 240
+      && data.placements is string && data.placements.size() <= 240
+      && data.attributionSetting is string && data.attributionSetting.size() <= 120
+      && data.creative is map
+      && !('customMediaDataUrl' in data.creative)
+      && data.metricsByDate is map
+      && data.metricsByDate.keys().hasAll(['today', 'yesterday', 'maximum'])
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId, txId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'accountId', 'dateISO', 'displayDateShort', 'displayDateFull',
+        'status', 'amount', 'subtotal', 'tax', 'billingReason', 'paymentMethod',
+        'transactionId', 'productType', 'billingAddress', 'campaignDateRange', 'campaigns',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'id', 'accountId', 'dateISO', 'displayDateShort', 'displayDateFull',
+        'status', 'amount', 'subtotal', 'tax', 'billingReason', 'paymentMethod',
+        'transactionId', 'productType', 'billingAddress', 'campaignDateRange', 'campaigns',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && data.id == txId
+      && isValidId(data.id)
+      && isValidId(data.accountId)
+      && data.dateISO is string && data.dateISO.size() <= 32
+      && data.displayDateShort is string && data.displayDateShort.size() <= 64
+      && data.displayDateFull is string && data.displayDateFull.size() <= 64
+      && data.status in ['Paid', 'Funded']
+      && data.amount is number && data.amount >= 0
+      && data.subtotal is number && data.subtotal >= 0
+      && data.tax is number && data.tax >= 0
+      && data.billingReason is string && data.billingReason.size() <= 200
+      && data.paymentMethod is string && data.paymentMethod.size() <= 100
+      && data.transactionId is string && data.transactionId.size() <= 80
+      && data.productType is string && data.productType.size() <= 40
+      && data.billingAddress is string && data.billingAddress.size() <= 240
+      && data.campaignDateRange is string && data.campaignDateRange.size() <= 120
+      && data.campaigns is list && data.campaigns.size() <= 20
+      && (data.campaigns.size() == 0 || data.campaigns[0] is map)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data, userId, mediaId) {
+      return data.keys().hasAll([
+        'ownerId', 'id', 'mimeType', 'totalChunks', 'totalBytes', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'id', 'mimeType', 'totalChunks', 'totalBytes', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && data.id == mediaId
+      && isValidId(data.id)
+      && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80
+      && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 64
+      && data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 32000000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaChunk(data, userId, mediaId, chunkId) {
+      return data.keys().hasAll([
+        'ownerId', 'mediaId', 'id', 'index', 'chunk', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'mediaId', 'id', 'index', 'chunk', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId == userId
+      && data.mediaId == mediaId
+      && data.id == chunkId
+      && isValidId(data.mediaId)
+      && isValidId(data.id)
+      && data.index is int && data.index >= 0 && data.index < 64
+      && data.chunk is string && data.chunk.size() >= 1 && data.chunk.size() <= 600000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'selectedAccountId', 'loggedInAccountId', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(accountId)
+          && isOwner(userId)
+          && isValidAccount(incoming(), userId, accountId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(accountId)
+          && isOwner(userId)
+          && isValidAccount(incoming(), userId, accountId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().username == existing().username
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableFunds', 'spendingLimitRemaining', 'unreadNotificationsCount',
+              'notifications', 'paymentMethods', 'taxBannerDismissed', 'gstNumber', 'taxVerified',
+              'businessName', 'billingAddress', 'cityState', 'country', 'name', 'currency', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+      }
+
+      match /campaigns/{campaignId} {
+        allow get: if isValidId(userId) && isValidId(campaignId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(campaignId)
+          && isOwner(userId)
+          && isValidCampaign(incoming(), userId, campaignId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(campaignId)
+          && isOwner(userId)
+          && isValidCampaign(incoming(), userId, campaignId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              incoming().accountId == existing().accountId
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adSetStatus', 'updatedAt'])
+                || incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'status', 'objective', 'resultLabel', 'dailyBudget', 'startDate', 'startTime',
+                  'optimizationGoal', 'adSetName', 'adSetStatus', 'adSetStartDate',
+                  'audienceSummary', 'placements', 'creative', 'metricsByDate', 'updatedAt'
+                ])
+              )
+              && exists(/databases/$(database)/documents/users/$(userId)/accounts/$(existing().accountId))
+            )
+            || (
+              incoming().accountId != existing().accountId
+              && incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'updatedAt'])
+              && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(campaignId) && isOwner(userId);
+      }
+
+      match /transactions/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(txId)
+          && isOwner(userId)
+          && isValidTransaction(incoming(), userId, txId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(txId)
+          && isOwner(userId)
+          && isValidTransaction(incoming(), userId, txId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().accountId != existing().accountId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'updatedAt'])
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/accounts/$(incoming().accountId));
+        allow delete: if isValidId(userId) && isValidId(txId) && isOwner(userId);
+      }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(userId) && isValidId(mediaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(mediaId)
+          && isOwner(userId)
+          && isValidMediaAsset(incoming(), userId, mediaId)
+          && existsAfter(/databases/$(database)/documents/users/$(userId))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(mediaId)
+          && isOwner(userId)
+          && isValidMediaAsset(incoming(), userId, mediaId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mimeType', 'totalChunks', 'totalBytes', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(mediaId) && isOwner(userId);
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(mediaId) && isValidId(chunkId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(mediaId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId)
+            && isValidId(mediaId)
+            && isValidId(chunkId)
+            && isOwner(userId)
+            && isValidMediaChunk(incoming(), userId, mediaId, chunkId)
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/media/$(mediaId))
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(userId)
+            && isValidId(mediaId)
+            && isValidId(chunkId)
+            && isOwner(userId)
+            && isValidMediaChunk(incoming(), userId, mediaId, chunkId)
+            && exists(/databases/$(database)/documents/users/$(userId)/media/$(mediaId))
+            && incoming().ownerId == existing().ownerId
+            && incoming().mediaId == existing().mediaId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['index', 'chunk', 'updatedAt']);
+          allow delete: if isValidId(userId) && isValidId(mediaId) && isValidId(chunkId) && isOwner(userId);
+        }
+      }
+    }
+  }
+}

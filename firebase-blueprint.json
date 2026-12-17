@@ -1,0 +1,507 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cloud profile and active session state for a Google-authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "selectedAccountId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "loggedInAccountId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "selectedAccountId",
+        "loggedInAccountId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdAccountDoc": {
+      "title": "AdAccountDoc",
+      "description": "An ad account identified by a unique username, saved permanently for the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_.-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR", "USD", "EUR", "GBP"],
+          "maxLength": 8
+        },
+        "availableFunds": {
+          "type": "number"
+        },
+        "spendingLimitRemaining": {
+          "type": "number"
+        },
+        "opportunityScore": {
+          "type": "number"
+        },
+        "recommendationsCount": {
+          "type": "number"
+        },
+        "taxBannerDismissed": {
+          "type": "boolean"
+        },
+        "gstNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "taxVerified": {
+          "type": "boolean"
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "billingAddress": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "cityState": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unreadNotificationsCount": {
+          "type": "number"
+        },
+        "paymentMethods": {
+          "type": "array"
+        },
+        "notifications": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "username",
+        "name",
+        "currency",
+        "availableFunds",
+        "spendingLimitRemaining",
+        "opportunityScore",
+        "recommendationsCount",
+        "taxBannerDismissed",
+        "gstNumber",
+        "taxVerified",
+        "businessName",
+        "billingAddress",
+        "cityState",
+        "country",
+        "unreadNotificationsCount",
+        "paymentMethods",
+        "notifications",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CampaignDoc": {
+      "title": "CampaignDoc",
+      "description": "A persistent ad campaign and its ad set metrics by date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Paused", "Draft", "Completed"],
+          "maxLength": 24
+        },
+        "objective": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "resultLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dailyBudget": {
+          "type": "number"
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "optimizationGoal": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "billingEvent": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "adSetName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "adSetStatus": {
+          "type": "string",
+          "enum": ["Active", "Paused", "Draft", "Completed"],
+          "maxLength": 24
+        },
+        "adSetStartDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "conversionLocation": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "audienceSummary": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "placements": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "attributionSetting": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "creative": {
+          "type": "object"
+        },
+        "metricsByDate": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "accountId",
+        "name",
+        "status",
+        "objective",
+        "resultLabel",
+        "dailyBudget",
+        "startDate",
+        "startTime",
+        "optimizationGoal",
+        "billingEvent",
+        "adSetName",
+        "adSetStatus",
+        "adSetStartDate",
+        "conversionLocation",
+        "audienceSummary",
+        "placements",
+        "attributionSetting",
+        "creative",
+        "metricsByDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingTransactionDoc": {
+      "title": "BillingTransactionDoc",
+      "description": "A persistent billing Funded or Paid transaction record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateISO": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "displayDateShort": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "displayDateFull": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Paid", "Funded"],
+          "maxLength": 16
+        },
+        "amount": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "tax": {
+          "type": "number"
+        },
+        "billingReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "transactionId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "productType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "billingAddress": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "campaignDateRange": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "campaigns": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "accountId",
+        "dateISO",
+        "displayDateShort",
+        "displayDateFull",
+        "status",
+        "amount",
+        "subtotal",
+        "tax",
+        "billingReason",
+        "paymentMethod",
+        "transactionId",
+        "productType",
+        "billingAddress",
+        "campaignDateRange",
+        "campaigns",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaAssetDoc": {
+      "title": "MediaAssetDoc",
+      "description": "Metadata for a user-uploaded video or image asset synced across browsers in chunks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "totalChunks": {
+          "type": "integer"
+        },
+        "totalBytes": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "mimeType",
+        "totalChunks",
+        "totalBytes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaChunkDoc": {
+      "title": "MediaChunkDoc",
+      "description": "A single base64 chunk of a user-uploaded media asset.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "chunk": {
+          "type": "string",
+          "maxLength": 600000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "mediaId",
+        "id",
+        "index",
+        "chunk",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Root user document storing verified identity metadata and selected account state."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/AdAccountDoc" },
+      "description": "User-owned ad accounts keyed by account ID with unique username."
+    },
+    "/users/{userId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/CampaignDoc" },
+      "description": "User-owned campaigns and ad set metrics belonging to an account."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/BillingTransactionDoc" },
+      "description": "User-owned Funded and Paid billing transactions with GST breakdown."
+    },
+    "/users/{userId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAssetDoc" },
+      "description": "Metadata for user-owned ad media synced across browsers."
+    },
+    "/users/{userId}/media/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunkDoc" },
+      "description": "Chunked media payloads belonging to a parent MediaAssetDoc."
+    }
+  }
+}

@@ -1,0 +1,1290 @@
+import React, { useRef, useState } from 'react';
+import {
+  Bell,
+  Check,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  HelpCircle,
+  LayoutList,
+  Lightbulb,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  MoreVertical,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Smartphone,
+  Trash2,
+  Copy,
+  Edit3,
+  ExternalLink,
+  X,
+} from 'lucide-react';
+import type {
+  AdAccount,
+  Campaign,
+  DashboardTab,
+  DataSourceState,
+  DateFilterKey,
+  SortField,
+  StatusFilterKey,
+} from '../types/ads';
+import {
+  computeCostPerResult,
+  formatMoney,
+  getCurrencySymbol,
+  getDateOption,
+  getDateRangeOptions,
+} from '../utils/format';
+import { getCampaignMetricsForDate } from '../utils/dateMetrics';
+import { AdCreativeVisual } from './AdCreativeVisual';
+import { BottomSheet } from './BottomSheet';
+import { FloatingSwirlButton, MetaHomeIcon } from './MetaIcons';
+
+interface DashboardScreenProps {
+  account: AdAccount;
+  campaigns: Campaign[];
+  allAccountCampaignsCount: number;
+  activeCampaignsCount: number;
+  totalAmountSpent: number;
+  unreadNotificationsCount: number;
+  dateFilter: DateFilterKey;
+  statusFilter: StatusFilterKey;
+  sortField: SortField;
+  isRefreshing: boolean;
+  dataSource: DataSourceState;
+  activeTab: DashboardTab;
+  isFullscreen: boolean;
+  hideSimulatedBars: boolean;
+  cloudUser: { uid: string; email: string; displayName: string } | null;
+  cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudError: string | null;
+  onConnectGoogle: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDisconnectGoogle: () => Promise<void>;
+  onRetryCloudSync?: () => Promise<void>;
+  onChangeTab: (tab: DashboardTab) => void;
+  onChangeDateFilter: (key: DateFilterKey) => void;
+  onChangeStatusFilter: (key: StatusFilterKey) => void;
+  onChangeSortField: (sort: SortField) => void;
+  onOpenSelectAccount: () => void;
+  onOpenCampaignDetail: (campaignId: string) => void;
+  onOpenCreateCampaign: () => void;
+  onOpenEditCampaign: (campaign: Campaign) => void;
+  onDuplicateCampaign: (campaignId: string) => void;
+  onToggleCampaignStatus: (campaignId: string) => void;
+  onDeleteCampaign: (campaignId: string) => void;
+  onOpenBilling: () => void;
+  onRefresh: () => void;
+  onMarkNotificationsRead: () => void;
+  onResetWorkspace: () => void;
+  onToggleFullscreen: () => void;
+  onToggleHideBars: () => void;
+  onLogout: () => void;
+}
+
+export const DashboardScreen: React.FC<DashboardScreenProps> = ({
+  account,
+  campaigns,
+  allAccountCampaignsCount,
+  activeCampaignsCount,
+  totalAmountSpent,
+  unreadNotificationsCount,
+  dateFilter,
+  statusFilter,
+  sortField,
+  isRefreshing,
+  dataSource,
+  activeTab,
+  isFullscreen,
+  hideSimulatedBars,
+  cloudUser,
+  cloudSyncStatus,
+  cloudError,
+  onConnectGoogle,
+  onDisconnectGoogle,
+  onRetryCloudSync,
+  onChangeTab,
+  onChangeDateFilter,
+  onChangeStatusFilter,
+  onChangeSortField,
+  onOpenSelectAccount,
+  onOpenCampaignDetail,
+  onOpenCreateCampaign,
+  onOpenEditCampaign,
+  onDuplicateCampaign,
+  onToggleCampaignStatus,
+  onDeleteCampaign,
+  onOpenBilling,
+  onRefresh,
+  onMarkNotificationsRead,
+  onResetWorkspace,
+  onToggleFullscreen,
+  onToggleHideBars,
+  onLogout,
+}) => {
+  const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [statusSheetOpen, setStatusSheetOpen] = useState(false);
+  const [sortSheetOpen, setSortSheetOpen] = useState(false);
+  const [notifSheetOpen, setNotifSheetOpen] = useState(false);
+  const [analyseSheetOpen, setAnalyseSheetOpen] = useState(false);
+  const [menuCampaign, setMenuCampaign] = useState<Campaign | null>(null);
+  const [confirmDeleteCampaign, setConfirmDeleteCampaign] = useState<Campaign | null>(null);
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [compactView, setCompactView] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isPulling, setIsPulling] = useState(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if ((scrollContainerRef.current?.scrollTop ?? 0) <= 0 && !isRefreshing) {
+      touchStartYRef.current = e.touches[0].clientY;
+    } else {
+      touchStartYRef.current = null;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartYRef.current === null) return;
+    if ((scrollContainerRef.current?.scrollTop ?? 0) > 0) {
+      touchStartYRef.current = null;
+      setIsPulling(false);
+      setPullDistance(0);
+      return;
+    }
+    const delta = e.touches[0].clientY - touchStartYRef.current;
+    if (delta > 6) {
+      setIsPulling(true);
+      setPullDistance(Math.min(86, delta * 0.52));
+    } else if (delta < -4) {
+      touchStartYRef.current = null;
+      setIsPulling(false);
+      setPullDistance(0);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (pullDistance >= 48 && !isRefreshing) {
+      onRefresh();
+    }
+    touchStartYRef.current = null;
+    setIsPulling(false);
+    setPullDistance(0);
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+  const visibleCampaigns = q
+    ? campaigns.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.objective.toLowerCase().includes(q) ||
+          c.creative.adName.toLowerCase().includes(q)
+      )
+    : campaigns;
+
+  const selectedDateOption = getDateOption(dateFilter);
+  const currency = account.currency;
+
+  const totalResults = campaigns.reduce(
+    (sum, c) => sum + getCampaignMetricsForDate(c, dateFilter).results,
+    0
+  );
+  const totalImpressions = campaigns.reduce(
+    (sum, c) => sum + getCampaignMetricsForDate(c, dateFilter).impressions,
+    0
+  );
+  const totalReach = campaigns.reduce(
+    (sum, c) => sum + getCampaignMetricsForDate(c, dateFilter).reach,
+    0
+  );
+
+  // SVG arc for Opportunity score (0-100)
+  const scorePct = Math.max(0, Math.min(100, account.opportunityScore));
+  const arcRadius = 15;
+  const arcCircumference = 2 * Math.PI * arcRadius * 0.78;
+  const arcOffset = arcCircumference * (1 - scorePct / 100);
+
+  const spinnerProgress = isRefreshing ? 1 : Math.min(1, Math.max(0, (pullDistance - 8) / 40));
+  const spinnerY = isRefreshing ? 12 : Math.min(54, pullDistance * 0.85) - 40;
+  const spinnerScale = isRefreshing ? 1 : 0.72 + 0.28 * spinnerProgress;
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 bg-transparent">
+      {/* Top App Bar matching classic Android Meta Ads Manager */}
+      <header className="shrink-0 px-[0.9375rem] pt-[0.5rem] pb-[0.75rem] flex items-center justify-between gap-[0.5rem]">
+        <div className="flex items-center gap-[0.625rem] min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setIsScrolled(false);
+              onChangeTab('settings');
+            }}
+            aria-label="Workspace and API settings"
+            className="w-[2.625rem] h-[2.625rem] shrink-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.10)] flex items-center justify-center text-[#111214] active:bg-black/5 transition-colors"
+          >
+            <Settings className="w-[1.25rem] h-[1.25rem] stroke-[1.9]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSelectAccount}
+            className="flex flex-col items-start min-w-0 text-left py-[0.0625rem] rounded-[2px] active:bg-black/10 px-[0.1875rem] -ml-[0.0625rem] transition-colors"
+          >
+            <div className="flex items-center gap-[0.5625rem] max-w-full">
+              <span className="text-[1.4375rem] font-bold text-[#111214] tracking-[-0.015em] truncate leading-[1.15]">
+                {account.name}
+              </span>
+              <svg viewBox="0 0 10 6.5" fill="#111214" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
+                <path d="M0 0h10L5 6.5z" />
+              </svg>
+            </div>
+            <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#6d7075] leading-[1.2] mt-[0.1875rem]">
+              <span
+                className={`w-[0.4375rem] h-[0.4375rem] rounded-full shrink-0 ${
+                  activeCampaignsCount > 0 ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
+                }`}
+              />
+              <span className="truncate tabular-nums">
+                {activeCampaignsCount} active {activeCampaignsCount === 1 ? 'campaign' : 'campaigns'}
+              </span>
+            </div>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-[0.6875rem] shrink-0">
+          <button
+            type="button"
+            onClick={() => setNotifSheetOpen(true)}
+            aria-label="Notifications"
+            className="relative w-[2.375rem] h-[2.375rem] rounded-full hover:bg-black/5 flex items-center justify-center text-[#111214]"
+          >
+            <Bell className="w-[1.4375rem] h-[1.4375rem] stroke-[1.85]" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute top-[0.0625rem] -right-[0.0625rem] min-w-[1.1875rem] h-[1rem] px-[0.25rem] rounded-full bg-[#d93025] text-white text-[0.625rem] font-bold flex items-center justify-center tabular-nums leading-none">
+                {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCreateCampaign}
+            aria-label="Create campaign"
+            className="w-[2.5625rem] h-[2.5625rem] rounded-full bg-[#005a45] hover:bg-[#004c3a] active:scale-95 text-white flex items-center justify-center shadow-[0_1.5px_3px_rgba(0,0,0,0.20)] transition-all"
+          >
+            <Plus className="w-[1.1875rem] h-[1.1875rem] stroke-[2.2]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area by Bottom Tab */}
+      {activeTab === 'home' && (
+        <>
+          {/* Filter Row */}
+          <div
+            className={`shrink-0 px-[0.9375rem] pb-[1.125rem] flex items-center gap-[0.5625rem] border-b transition-colors ${
+              isScrolled ? 'border-black/[0.06]' : 'border-transparent'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setSortSheetOpen(true)}
+              aria-label="Sort and filter campaigns"
+              className={`h-[2.4375rem] w-[2.5rem] shrink-0 rounded-[1.5px] flex items-center justify-center shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
+                sortField !== 'default'
+                  ? 'bg-[#e4f3fe] text-[#0f64be]'
+                  : 'bg-white text-[#111214] active:bg-black/5'
+              }`}
+            >
+              <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="w-[0.875rem] h-[0.75rem]">
+                <line x1="1.5" y1="2.5" x2="14.5" y2="2.5" />
+                <line x1="3.8" y1="7" x2="12.2" y2="7" />
+                <line x1="6" y1="11.5" x2="10" y2="11.5" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setDateSheetOpen(true)}
+              className="h-[2.4375rem] min-w-[6.75rem] px-[1.25rem] rounded-[1.5px] bg-[#e4f3fe] text-[#0f64be] text-[0.96875rem] font-semibold flex items-center justify-center gap-[0.875rem] whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.10),0_0_1px_rgba(0,0,0,0.05)] active:bg-[#7fb3eb] transition-colors"
+            >
+              <span>{selectedDateOption.label}</span>
+              <svg viewBox="0 0 10 6.5" fill="currentColor" aria-hidden="true" className="w-[0.5625rem] h-[0.375rem] shrink-0">
+                <path d="M0 0h10L5 6.5z" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusSheetOpen(true)}
+              className={`h-[2.4375rem] min-w-[6.75rem] px-[1.25rem] rounded-[1.5px] text-[0.96875rem] font-semibold flex items-center justify-center gap-[0.875rem] whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
+                statusFilter !== 'all'
+                  ? 'bg-[#e4f3fe] text-[#0f64be] active:bg-[#7fb3eb]'
+                  : 'bg-white text-[#111214] active:bg-black/5'
+              }`}
+            >
+              <span>{statusFilter === 'all' ? 'Status' : statusFilter}</span>
+              <svg viewBox="0 0 10 6.5" fill="currentColor" aria-hidden="true" className="w-[0.5625rem] h-[0.375rem] shrink-0">
+                <path d="M0 0h10L5 6.5z" />
+              </svg>
+            </button>
+          </div>
+
+          {/* Scrollable Body with Floating Android SwipeRefreshLayout Spinner */}
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div
+              className={`pointer-events-none absolute top-0 left-1/2 z-20 will-change-transform ${
+                isPulling ? '' : 'transition-[transform,opacity] duration-200 ease-out'
+              }`}
+              style={{
+                transform: `translate3d(-50%, ${spinnerY}px, 0) scale(${spinnerScale})`,
+                opacity: spinnerProgress,
+              }}
+              aria-hidden={spinnerProgress <= 0}
+            >
+              <div className="w-[2.25rem] h-[2.25rem] rounded-full bg-white shadow-[0_2px_8px_rgba(0,0,0,0.18)] border border-black/[0.04] flex items-center justify-center">
+                <div
+                  className={`w-[1.125rem] h-[1.125rem] rounded-full border-[2.2px] border-[#e4e6eb] border-t-[#1868db] ${
+                    isRefreshing ? 'animate-spin' : ''
+                  }`}
+                  style={
+                    !isRefreshing
+                      ? { transform: `rotate(${Math.round(pullDistance * 4.2)}deg)` }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+
+            <div
+              ref={scrollContainerRef}
+              onScroll={(e) => {
+                const next = e.currentTarget.scrollTop > 2;
+                if (next !== isScrolled) setIsScrolled(next);
+              }}
+              onTouchStart={handleTouchStart}
+              onTouchMove={handleTouchMove}
+              onTouchEnd={handleTouchEnd}
+              onTouchCancel={handleTouchEnd}
+              className="flex-1 overflow-y-auto overscroll-y-contain px-[0.9375rem] pt-[0.0625rem] pb-[5.5rem] space-y-[0.9375rem] no-scrollbar"
+            >
+              {/* Summary Card 1: Total amount spent + Spending limit */}
+              <div className="bg-white rounded-[1.5px] px-[1rem] py-[0.75rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] grid grid-cols-[1fr_1.12fr] gap-[0.5rem] items-stretch">
+                <div className="min-w-0 flex flex-col justify-between">
+                  <div className="text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">
+                    Total amount spent
+                  </div>
+                  <div className="text-[1.25rem] font-bold text-[#111214] tabular-nums mt-[0.4375rem] leading-[1.1] truncate">
+                    {formatMoney(totalAmountSpent, currency, { spaceAfterSymbol: true })}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenBilling}
+                  className="min-w-0 text-left group flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">
+                    <span className="truncate">Spending limit</span>
+                    <ChevronRight className="w-[0.9375rem] h-[0.9375rem] text-[#222222] stroke-[2.2] shrink-0" />
+                  </div>
+                  <div
+                    className={`text-[0.78125rem] font-bold tabular-nums pb-[0.0625rem] leading-[1.2] truncate ${
+                      account.availableFunds < 2000 ? 'text-[#7c1d2a]' : 'text-[#111214]'
+                    }`}
+                  >
+                    {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
+                  </div>
+                </button>
+              </div>
+
+              {/* Summary Card 2: Opportunity score */}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScrolled(false);
+                  onChangeTab('opportunity');
+                }}
+                className="w-full bg-white rounded-[1.5px] px-[1rem] py-[0.8125rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] text-left"
+              >
+                <div className="flex items-center justify-between mb-[0.6875rem]">
+                  <span className="text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">Opportunity score</span>
+                  <ChevronRight className="w-[0.9375rem] h-[0.9375rem] text-[#222222] stroke-[2.2] shrink-0" />
+                </div>
+                <div className="flex items-center justify-between gap-[0.75rem]">
+                  <div className="flex items-center gap-[0.625rem] min-w-0">
+                    <svg viewBox="0 0 38 38" className="w-[2.125rem] h-[2.125rem] shrink-0">
+                      <circle
+                        cx="19"
+                        cy="19"
+                        r={arcRadius}
+                        fill="none"
+                        stroke="#e4e6eb"
+                        strokeWidth="6"
+                        strokeDasharray={`${arcCircumference} 100`}
+                        strokeLinecap="round"
+                        transform="rotate(130 19 19)"
+                      />
+                      <circle
+                        cx="19"
+                        cy="19"
+                        r={arcRadius}
+                        fill="none"
+                        stroke="#1566d6"
+                        strokeWidth="6"
+                        strokeDasharray={`${arcCircumference} 100`}
+                        strokeDashoffset={arcOffset}
+                        strokeLinecap="round"
+                        transform="rotate(130 19 19)"
+                      />
+                    </svg>
+                    <div className="flex items-baseline gap-[0.3125rem] min-w-0">
+                      <span className="text-[1.375rem] font-bold text-[#111214] tabular-nums leading-none">
+                        {account.opportunityScore}
+                      </span>
+                      <span className="text-[0.8125rem] text-[#6d7075]">points</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-baseline gap-[0.375rem] shrink-0">
+                    <span className="text-[1.375rem] font-bold text-[#111214] tabular-nums leading-none">
+                      {account.recommendationsCount}
+                    </span>
+                    <span className="text-[0.8125rem] text-[#6d7075] whitespace-nowrap">recommendations</span>
+                  </div>
+                </div>
+              </button>
+
+              {/* Campaigns Section Header Row */}
+              <div className="pt-[0.1875rem] pb-0 flex items-center justify-between">
+                <h2 className="text-[1.375rem] font-bold text-[#111214] tracking-[-0.015em] leading-[1.15]">
+                  Campaigns
+                </h2>
+                <div className="flex items-center gap-[0.75rem] -mr-[0.25rem]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen((prev) => {
+                        const next = !prev;
+                        if (!next) setSearchQuery('');
+                        return next;
+                      });
+                      setTimeout(() => {
+                        searchInputRef.current?.focus();
+                      }, 60);
+                    }}
+                    aria-label="Search campaigns"
+                    className={`w-[1.875rem] h-[1.75rem] rounded-full flex items-center justify-center transition-colors ${
+                      searchOpen ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#111214] hover:bg-black/5'
+                    }`}
+                  >
+                    <Search className="w-[1.3125rem] h-[1.3125rem] stroke-[1.85]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompactView((v) => !v)}
+                    aria-label="Toggle campaign layout"
+                    className={`w-[1.875rem] h-[1.75rem] rounded-full flex items-center justify-center transition-colors ${
+                      compactView ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#111214] hover:bg-black/5'
+                    }`}
+                  >
+                    {compactView ? (
+                      <LayoutList className="w-[1.3125rem] h-[1.3125rem] stroke-[1.85]" />
+                    ) : (
+                      <svg
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        aria-hidden="true"
+                        className="w-[1.3125rem] h-[1.3125rem]"
+                      >
+                        <rect x="2.5" y="3.5" width="15" height="13" rx="1.6" />
+                        <line x1="2.5" y1="8" x2="17.5" y2="8" />
+                        <line x1="2.5" y1="12.2" x2="17.5" y2="12.2" />
+                        <line x1="7.5" y1="3.5" x2="7.5" y2="16.5" />
+                        <line x1="12.5" y1="3.5" x2="12.5" y2="16.5" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {searchOpen && (
+                <div className="h-[2.375rem] rounded-[1.5px] bg-white border border-[#d8dadf] px-[0.75rem] flex items-center gap-[0.5rem] shadow-[0_1px_2px_rgba(0,0,0,0.06)] animate-[fadeIn_160ms_ease-out]">
+                  <Search className="w-[1rem] h-[1rem] text-[#6d7075] shrink-0" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search campaigns by name or ad..."
+                    className="w-full text-[0.875rem] text-[#111214] placeholder:text-[#8a8d91] focus:outline-none bg-transparent"
+                    autoFocus
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="text-[#6d7075]"
+                      aria-label="Clear campaign search"
+                    >
+                      <X className="w-[1rem] h-[1rem]" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Campaign Cards */}
+              {visibleCampaigns.length === 0 ? (
+                <div className="bg-white rounded-[1.5px] p-[1.5rem] text-center shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)]">
+                  <p className="text-[0.9375rem] font-medium text-[#111214] mb-[0.25rem]">
+                    {allAccountCampaignsCount === 0 ? 'No campaigns in this account' : 'No matching campaigns'}
+                  </p>
+                  <p className="text-[0.8125rem] text-[#6d7075] mb-[1rem]">
+                    {allAccountCampaignsCount === 0
+                      ? 'Create your first campaign using the green + button above.'
+                      : 'Try clearing your search or Status filter.'}
+                  </p>
+                  {searchQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="px-[1rem] py-[0.5rem] rounded-[1.5px] bg-[#e4f3fe] text-[#0f64be] text-[0.8125rem] font-semibold"
+                    >
+                      Clear search
+                    </button>
+                  ) : statusFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => onChangeStatusFilter('all')}
+                      className="px-[1rem] py-[0.5rem] rounded-[1.5px] bg-[#e4f3fe] text-[#0f64be] text-[0.8125rem] font-semibold"
+                    >
+                      Show all campaigns
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenCreateCampaign}
+                      className="px-[1rem] py-[0.5rem] rounded-[1.5px] bg-[#005a45] text-white text-[0.8125rem] font-semibold"
+                    >
+                      Create campaign
+                    </button>
+                  )}
+                </div>
+              ) : (
+                visibleCampaigns.map((campaign) => {
+                  const snap = getCampaignMetricsForDate(campaign, dateFilter);
+                  const cpr = computeCostPerResult(snap.amountSpent, snap.results);
+                  const isActive = campaign.status === 'Active';
+
+                  return (
+                    <div
+                      key={campaign.id}
+                      className={`bg-white rounded-[1.5px] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
+                        compactView ? 'px-[0.875rem] py-[0.625rem]' : 'px-[1rem] pt-[1rem] pb-[0.9375rem]'
+                      }`}
+                    >
+                      {/* Card Header Row */}
+                      <div className="flex items-start justify-between gap-[0.5rem] mb-[0.875rem]">
+                        <button
+                          type="button"
+                          onClick={() => onOpenCampaignDetail(campaign.id)}
+                          className="flex items-center gap-[0.6875rem] min-w-0 flex-1 text-left"
+                        >
+                          <div className="relative w-[2.75rem] h-[2.75rem] shrink-0">
+                            <div className="w-[2.75rem] h-[2.75rem] rounded-[2px] overflow-hidden border border-black/[0.06]">
+                              <AdCreativeVisual creative={campaign.creative} size="thumb" />
+                            </div>
+                            <span
+                              className={`absolute -bottom-[0.125rem] -right-[0.125rem] w-[0.6875rem] h-[0.6875rem] rounded-full border-[2px] border-white ${
+                                isActive ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
+                              }`}
+                            />
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[1.0625rem] font-normal text-[#111214] truncate leading-[1.2]">
+                              {campaign.name}
+                            </div>
+                            <div className="flex items-center gap-[0.25rem] text-[0.78125rem] leading-[1.25] mt-[0.1875rem]">
+                              <span
+                                className={`font-medium ${
+                                  isActive ? 'text-[#367c6a]' : 'text-[#6d7075]'
+                                }`}
+                              >
+                                {campaign.status}
+                              </span>
+                              <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setMenuCampaign(campaign)}
+                          aria-label={`Actions for ${campaign.name}`}
+                          className="w-[1.75rem] h-[1.75rem] -mr-[0.375rem] -mt-[0.25rem] flex items-center justify-center rounded-full text-[#3c4043] hover:bg-black/5 shrink-0"
+                        >
+                          <MoreVertical className="w-[1.0625rem] h-[1.0625rem]" />
+                        </button>
+                      </div>
+
+                      {/* 3-column metrics row with vertical dividers */}
+                      <button
+                        type="button"
+                        onClick={() => onOpenCampaignDetail(campaign.id)}
+                        className="w-full grid grid-cols-[0.92fr_1.04fr_1.04fr] text-left"
+                      >
+                        <div className="pr-[0.5rem] border-r border-[#d6d8dd] min-w-0">
+                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                            {snap.results}
+                          </div>
+                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem]">
+                            {campaign.resultLabel}
+                          </div>
+                        </div>
+
+                        <div className="px-[0.6875rem] border-r border-[#d6d8dd] min-w-0">
+                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                            {snap.results > 0
+                              ? formatMoney(cpr, currency)
+                              : `${getCurrencySymbol(currency)}0.00`}
+                          </div>
+                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
+                            Cost per result
+                          </div>
+                        </div>
+
+                        <div className="pl-[0.6875rem] min-w-0">
+                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                            {formatMoney(snap.amountSpent, currency)}
+                          </div>
+                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Floating Analyse Button */}
+          <FloatingSwirlButton
+            onClick={() => setAnalyseSheetOpen(true)}
+            ariaLabel="Analyse campaign results"
+            positionClass="right-[0.9375rem] bottom-[4.5rem]"
+          />
+        </>
+      )}
+
+      {/* Opportunity Tab */}
+      {activeTab === 'opportunity' && (
+        <div className="flex-1 overflow-y-auto overscroll-y-contain px-3.5 pb-20 space-y-2.5 no-scrollbar">
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04]">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h2 className="text-[16px] font-medium text-[#1c1e21]">Opportunity score</h2>
+                <p className="text-[12px] text-[#65676b]">
+                  {account.name} ({account.id})
+                </p>
+              </div>
+              <span className="text-[22px] font-bold text-[#1877f2] tabular-nums">
+                {account.opportunityScore} / 100
+              </span>
+            </div>
+            <p className="text-[13px] text-[#4b4f56] leading-relaxed">
+              {account.recommendationsCount === 0
+                ? 'Your active campaigns are configured with Advantage+ delivery, clear conversion objectives, and active budget pacing. No pending recommendations.'
+                : `There are ${account.recommendationsCount} optimisation suggestions ready to review for ${account.name}.`}
+            </p>
+          </div>
+
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-3">
+            <h3 className="text-[14px] font-medium text-[#1c1e21]">Account Performance Snapshot</h3>
+            <div className="grid grid-cols-2 gap-3 text-[13px]">
+              <div className="p-3 rounded-[4px] bg-[#f4f6fa]">
+                <div className="text-[#65676b] text-[12px]">Selected range</div>
+                <div className="font-medium text-[#1c1e21] mt-0.5">{selectedDateOption.label}</div>
+              </div>
+              <div className="p-3 rounded-[4px] bg-[#f4f6fa]">
+                <div className="text-[#65676b] text-[12px]">Total Results</div>
+                <div className="font-bold text-[#1c1e21] tabular-nums mt-0.5">{totalResults}</div>
+              </div>
+              <div className="p-3 rounded-[4px] bg-[#f4f6fa]">
+                <div className="text-[#65676b] text-[12px]">Total Reach</div>
+                <div className="font-bold text-[#1c1e21] tabular-nums mt-0.5">
+                  {totalReach.toLocaleString()}
+                </div>
+              </div>
+              <div className="p-3 rounded-[4px] bg-[#f4f6fa]">
+                <div className="text-[#65676b] text-[12px]">Total Impressions</div>
+                <div className="font-bold text-[#1c1e21] tabular-nums mt-0.5">
+                  {totalImpressions.toLocaleString()}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenBilling}
+              className="w-full h-10 rounded-[4px] bg-[#1877f2] text-white text-[13px] font-medium flex items-center justify-center gap-2"
+            >
+              <span>Open Billing & Payments</span>
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Settings / Display / Account Session Tab */}
+      {activeTab === 'settings' && (
+        <div className="flex-1 overflow-y-auto overscroll-y-contain px-3.5 pb-20 space-y-2.5 no-scrollbar">
+          {/* Account Session Card */}
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-[16px] font-medium text-[#1c1e21]">Account Session</h2>
+                <p className="text-[12px] text-[#65676b]">
+                  @{account.username} · {account.name} ({account.id})
+                </p>
+              </div>
+              <span className="text-[11.5px] font-medium text-[#147a47]">
+                Signed in
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onOpenSelectAccount}
+                className="h-10 px-3 rounded-[4px] bg-[#f4f6f9] hover:bg-[#ebeff4] text-[#1c1e21] text-[13px] font-medium"
+              >
+                New / Account details
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="h-10 px-3 rounded-[4px] bg-[#fee4e2]/80 hover:bg-[#fee4e2] text-[#b42318] text-[13px] font-medium flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Log out</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Full Screen System Controls */}
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-2.5">
+            <h3 className="text-[14px] font-medium text-[#1c1e21]">Display &amp; Full Screen</h3>
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="w-full h-11 px-3.5 rounded-[4px] bg-[#e7f3ff] hover:bg-[#d8ebff] text-[#1877f2] text-[13px] font-medium flex items-center justify-between"
+            >
+              <span className="flex items-center gap-2">
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                <span>{isFullscreen ? 'Exit Full Screen Mode' : 'Enter Full Screen Mode'}</span>
+              </span>
+              <span className="text-[11px] uppercase">{isFullscreen ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleHideBars}
+              className="w-full h-11 px-3.5 rounded-[4px] bg-[#f4f6f9] hover:bg-[#ebeff4] text-[#1c1e21] text-[13px] font-medium flex items-center justify-between"
+            >
+              <span className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-[#4b4f56]" />
+                <span>{hideSimulatedBars ? 'Show Android Status/Nav Bars' : 'Hide Android Status/Nav Bars'}</span>
+              </span>
+              <span className="text-[11px] text-[#65676b] uppercase">
+                {hideSimulatedBars ? 'HIDDEN' : 'SHOWN'}
+              </span>
+            </button>
+          </div>
+
+          {/* Cloud Backup Card */}
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-[14px] font-medium text-[#1c1e21]">Permanent Cloud Backup</h3>
+                <p className="text-[12px] text-[#65676b] truncate">
+                  {cloudUser
+                    ? `Synced to ${cloudUser.email}`
+                    : 'Save usernames & campaigns permanently in Google Cloud'}
+                </p>
+              </div>
+              {cloudUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onRetryCloudSync && cloudSyncStatus !== 'syncing') {
+                      void onRetryCloudSync();
+                    }
+                  }}
+                  disabled={cloudSyncStatus === 'syncing'}
+                  className={`px-2 py-0.5 rounded-[4px] text-[11px] font-medium shrink-0 transition-opacity active:opacity-75 ${
+                    cloudSyncStatus === 'error'
+                      ? 'bg-[#fee4e2] text-[#b42318]'
+                      : cloudSyncStatus === 'syncing'
+                        ? 'bg-[#e7f3ff] text-[#1877f2]'
+                        : 'bg-[#e6f4ea] text-[#147a47]'
+                  }`}
+                >
+                  {cloudSyncStatus === 'syncing'
+                    ? 'Syncing'
+                    : cloudSyncStatus === 'error'
+                      ? 'Retry'
+                      : 'Saved'}
+                </button>
+              )}
+            </div>
+
+            {cloudUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void onDisconnectGoogle();
+                }}
+                className="w-full h-10 px-3.5 rounded-[4px] bg-[#f4f6f9] hover:bg-[#ebeff4] text-[#4b4f56] text-[13px] font-medium flex items-center justify-center gap-2"
+              >
+                <CloudOff className="w-4 h-4" />
+                <span>Disconnect Google Cloud Save</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void onConnectGoogle();
+                }}
+                className="w-full h-10 px-3.5 rounded-[4px] bg-[#1877f2] hover:bg-[#1666d1] text-white text-[13px] font-medium flex items-center justify-center gap-2"
+              >
+                <Cloud className="w-4 h-4" />
+                <span>Connect Google Cloud Save</span>
+              </button>
+            )}
+
+            {cloudError && (
+              <p className="text-[11.5px] text-[#b42318]">{cloudError}</p>
+            )}
+          </div>
+
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04]">
+            <h2 className="text-[16px] font-medium text-[#1c1e21] mb-1">Data Source &amp; Workspace</h2>
+            <p className="text-[12px] text-[#65676b] mb-3">
+              Metrics and accounts are durably persisted across reloads in local storage, server backup, and optional Cloud Save.
+            </p>
+            <div className="p-3 rounded-[4px] bg-[#f4f7fc] border border-[#dce4f0] space-y-1.5 text-[13px]">
+              <div className="flex items-center justify-between">
+                <span className="text-[#65676b]">Active Mode</span>
+                <span className="font-medium text-[#1c1e21]">
+                  {dataSource.mode === 'live_meta_api'
+                    ? `Meta Marketing API (${dataSource.graphVersion})`
+                    : 'Editable Test Workspace'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#65676b]">Selected Account</span>
+                <span className="font-medium text-[#1c1e21] tabular-nums">
+                  {account.name} ({account.id})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#65676b]">Durable Persistence</span>
+                <span className="font-medium text-[#147a47]">
+                  {cloudUser ? 'Cloud + Local Active' : 'Local Backup Active'}
+                </span>
+              </div>
+            </div>
+            {dataSource.syncError && (
+              <p className="mt-2 text-[12px] text-[#b42318]">{dataSource.syncError}</p>
+            )}
+          </div>
+
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-2.5">
+            <h3 className="text-[14px] font-medium text-[#1c1e21]">Quick Actions</h3>
+            <button
+              type="button"
+              onClick={onOpenBilling}
+              className="w-full h-11 px-3.5 rounded-[4px] bg-[#f4f6f9] hover:bg-[#ebeff4] text-[#1c1e21] text-[13px] font-medium flex items-center justify-between"
+            >
+              <span>Billing and payments</span>
+              <ChevronRight className="w-4 h-4 text-[#65676b]" />
+            </button>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="w-full h-11 px-3.5 rounded-[4px] bg-[#e7f3ff] hover:bg-[#d8ebff] text-[#1877f2] text-[13px] font-medium flex items-center justify-center gap-2"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>Sync / Refresh Data</span>
+            </button>
+            <button
+              type="button"
+              onClick={onResetWorkspace}
+              className="w-full h-11 px-3.5 rounded-[4px] border border-[#dce1e7] text-[#65676b] hover:text-[#1c1e21] text-[13px] font-medium flex items-center justify-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Reset Editable Test Workspace</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Tab Bar matching classic 3-icon Meta Ads Manager (Home, Opportunity, Help/Settings) */}
+      <nav className="shrink-0 h-[3.5rem] bg-white border-t border-[#efefef] grid grid-cols-3 items-center">
+        <button
+          type="button"
+          onClick={() => onChangeTab('home')}
+          aria-label="Campaigns home"
+          className={`h-full flex items-center justify-center ${
+            activeTab === 'home' ? 'text-[#1c1e21]' : 'text-[#65676b]'
+          }`}
+        >
+          <MetaHomeIcon active={activeTab === 'home'} className="w-[1.25rem] h-[1.25rem]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setIsScrolled(false);
+            onChangeTab('opportunity');
+          }}
+          aria-label="Opportunity score"
+          className={`h-full flex items-center justify-center ${
+            activeTab === 'opportunity' ? 'text-[#1877f2]' : 'text-[#3c4043]'
+          }`}
+        >
+          <Lightbulb className="w-[1.3125rem] h-[1.3125rem] stroke-[1.7]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setIsScrolled(false);
+            onChangeTab('settings');
+          }}
+          aria-label="Help and settings"
+          className={`h-full flex items-center justify-center ${
+            activeTab === 'settings' ? 'text-[#1877f2]' : 'text-[#3c4043]'
+          }`}
+        >
+          <HelpCircle className="w-[1.3125rem] h-[1.3125rem] stroke-[1.7]" />
+        </button>
+      </nav>
+
+      {/* Date Filter Bottom Sheet matching Video frame_004 (bg-[#e6f2fd]) */}
+      <BottomSheet open={dateSheetOpen} onClose={() => setDateSheetOpen(false)} title="Filter by date">
+        <div>
+          {getDateRangeOptions().map((opt) => {
+            const isSelected = dateFilter === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => {
+                  onChangeDateFilter(opt.key);
+                  setDateSheetOpen(false);
+                }}
+                className={`w-full px-[1.25rem] h-[3.625rem] flex items-center justify-between text-left transition-colors ${
+                  isSelected ? 'bg-[#e6f2fd]' : 'hover:bg-black/[0.02]'
+                }`}
+              >
+                <div>
+                  <div className="text-[0.96875rem] font-medium text-[#1c1e21] leading-[1.25]">{opt.label}</div>
+                  <div className="text-[0.78125rem] text-[#65676b] mt-[0.125rem] tabular-nums leading-[1.2]">{opt.rangeText}</div>
+                </div>
+                <div
+                  className={`w-[1.25rem] h-[1.25rem] rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    isSelected ? 'border-[#1c1e21]' : 'border-[#9aa0a6]'
+                  }`}
+                >
+                  {isSelected && <div className="w-[0.625rem] h-[0.625rem] rounded-full bg-[#1c1e21]" />}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* Status Filter Bottom Sheet */}
+      <BottomSheet open={statusSheetOpen} onClose={() => setStatusSheetOpen(false)} title="Filter by status">
+        <div className="px-4 py-2 space-y-1">
+          {(
+            [
+              { key: 'all', label: 'All campaigns' },
+              { key: 'Active', label: 'Active' },
+              { key: 'Paused', label: 'Paused' },
+              { key: 'Draft', label: 'Draft' },
+              { key: 'Completed', label: 'Completed' },
+            ] as { key: StatusFilterKey; label: string }[]
+          ).map((item) => {
+            const active = statusFilter === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  onChangeStatusFilter(item.key);
+                  setStatusSheetOpen(false);
+                }}
+                className={`w-full px-4 py-3 rounded-xl flex items-center justify-between text-[15px] font-medium ${
+                  active ? 'bg-[#e7f3ff] text-[#1877f2]' : 'text-[#1c1e21] hover:bg-black/[0.03]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {active && <Check className="w-4 h-4" />}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* Sort & Filter Sheet */}
+      <BottomSheet open={sortSheetOpen} onClose={() => setSortSheetOpen(false)} title="Sort campaigns">
+        <div className="px-4 py-2 space-y-1">
+          {(
+            [
+              { key: 'default', label: 'Default order' },
+              { key: 'spent_desc', label: 'Amount spent (High to Low)' },
+              { key: 'results_desc', label: 'Results (High to Low)' },
+              { key: 'cpr_asc', label: 'Cost per result (Low to High)' },
+              { key: 'name_asc', label: 'Campaign name (A–Z)' },
+            ] as { key: SortField; label: string }[]
+          ).map((item) => {
+            const active = sortField === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  onChangeSortField(item.key);
+                  setSortSheetOpen(false);
+                }}
+                className={`w-full px-4 py-3 rounded-xl flex items-center justify-between text-[15px] font-medium ${
+                  active ? 'bg-[#e7f3ff] text-[#1877f2]' : 'text-[#1c1e21] hover:bg-black/[0.03]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {active && <Check className="w-4 h-4" />}
+              </button>
+            );
+          })}
+          <div className="pt-2 mt-2 border-t border-black/[0.06]">
+            <button
+              type="button"
+              onClick={() => {
+                onRefresh();
+                setSortSheetOpen(false);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center justify-center gap-2 text-[14px] font-semibold bg-[#f4f6f9] text-[#1877f2]"
+            >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh campaign data</span>
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Notifications Sheet */}
+      <BottomSheet open={notifSheetOpen} onClose={() => setNotifSheetOpen(false)} title="Notifications">
+        <div className="px-4 py-2 space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[12px] text-[#65676b]">
+              {unreadNotificationsCount} unread alerts on {account.name}
+            </span>
+            {unreadNotificationsCount > 0 && (
+              <button
+                type="button"
+                onClick={onMarkNotificationsRead}
+                className="text-[12px] font-semibold text-[#1877f2]"
+              >
+                Mark all read
+              </button>
+            )}
+          </div>
+          {account.notifications.length === 0 ? (
+            <p className="text-center text-[13px] text-[#65676b] py-6">No notifications yet.</p>
+          ) : (
+            account.notifications.map((n) => (
+              <div
+                key={n.id}
+                className={`p-3 rounded-xl border ${
+                  n.unread ? 'bg-[#e7f3ff]/60 border-[#cfe2ff]' : 'bg-[#f7f8fa] border-[#e4e6eb]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-bold text-[#1c1e21]">{n.title}</span>
+                  <span className="text-[11px] text-[#65676b] shrink-0">{n.timeAgo}</span>
+                </div>
+                <p className="text-[12px] text-[#4b4f56] mt-1 leading-relaxed">{n.body}</p>
+              </div>
+            ))
+          )}
+        </div>
+      </BottomSheet>
+
+      {/* Analyse Breakdown Sheet */}
+      <BottomSheet
+        open={analyseSheetOpen}
+        onClose={() => setAnalyseSheetOpen(false)}
+        title={`Performance Summary (${selectedDateOption.label})`}
+      >
+        <div className="px-4 py-2 space-y-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-xl bg-[#f4f7fc]">
+              <div className="text-[11px] text-[#65676b]">Amount Spent</div>
+              <div className="text-[17px] font-bold tabular-nums text-[#1c1e21]">
+                {formatMoney(totalAmountSpent, currency)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f4f7fc]">
+              <div className="text-[11px] text-[#65676b]">Total Results</div>
+              <div className="text-[17px] font-bold tabular-nums text-[#1c1e21]">{totalResults}</div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f4f7fc]">
+              <div className="text-[11px] text-[#65676b]">Avg Cost per Result</div>
+              <div className="text-[17px] font-bold tabular-nums text-[#1c1e21]">
+                {formatMoney(computeCostPerResult(totalAmountSpent, totalResults), currency)}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-[#f4f7fc]">
+              <div className="text-[11px] text-[#65676b]">Impressions</div>
+              <div className="text-[17px] font-bold tabular-nums text-[#1c1e21]">
+                {totalImpressions.toLocaleString()}
+              </div>
+            </div>
+          </div>
+          <p className="text-[11px] text-[#65676b] px-1">
+            Data source: {dataSource.mode === 'live_meta_api' ? 'Connected Meta Marketing API' : 'Editable Test Workspace'}.
+          </p>
+        </div>
+      </BottomSheet>
+
+      {/* Campaign Quick Action Menu (⋮) */}
+      <BottomSheet
+        open={Boolean(menuCampaign)}
+        onClose={() => setMenuCampaign(null)}
+        title={menuCampaign?.name}
+      >
+        {menuCampaign && (
+          <div className="px-4 py-1 space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                const id = menuCampaign.id;
+                setMenuCampaign(null);
+                onOpenCampaignDetail(id);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center gap-3 text-[15px] font-medium hover:bg-black/[0.04]"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-[#65676b]" />
+              <span>View campaign details</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = menuCampaign;
+                setMenuCampaign(null);
+                onOpenEditCampaign(target);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center gap-3 text-[15px] font-medium hover:bg-black/[0.04]"
+            >
+              <Edit3 className="w-4 h-4 text-[#65676b]" />
+              <span>Edit campaign</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const id = menuCampaign.id;
+                setMenuCampaign(null);
+                onToggleCampaignStatus(id);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center gap-3 text-[15px] font-medium hover:bg-black/[0.04]"
+            >
+              {menuCampaign.status === 'Active' ? (
+                <>
+                  <Pause className="w-4 h-4 text-[#65676b]" />
+                  <span>Pause campaign</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 text-[#147a47]" />
+                  <span>Resume campaign</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const id = menuCampaign.id;
+                setMenuCampaign(null);
+                onDuplicateCampaign(id);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center gap-3 text-[15px] font-medium hover:bg-black/[0.04]"
+            >
+              <Copy className="w-4 h-4 text-[#65676b]" />
+              <span>Duplicate campaign</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = menuCampaign;
+                setMenuCampaign(null);
+                setConfirmDeleteCampaign(target);
+              }}
+              className="w-full px-4 py-3 rounded-xl flex items-center gap-3 text-[15px] font-medium text-[#d92d20] hover:bg-red-50"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete campaign</span>
+            </button>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Delete Confirmation Sheet */}
+      <BottomSheet
+        open={Boolean(confirmDeleteCampaign)}
+        onClose={() => setConfirmDeleteCampaign(null)}
+        title="Delete campaign?"
+      >
+        {confirmDeleteCampaign && (
+          <div className="px-5 py-2 space-y-4">
+            <p className="text-[14px] text-[#4b4f56] leading-relaxed">
+              Are you sure you want to delete <strong className="text-[#1c1e21]">{confirmDeleteCampaign.name}</strong>? This action removes the campaign and its ad set from your workspace.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteCampaign(null)}
+                className="h-11 rounded-xl border border-[#dce1e7] font-semibold text-[14px] text-[#1c1e21]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = confirmDeleteCampaign.id;
+                  setConfirmDeleteCampaign(null);
+                  onDeleteCampaign(id);
+                }}
+                className="h-11 rounded-xl bg-[#d92d20] text-white font-semibold text-[14px]"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+    </div>
+  );
+};

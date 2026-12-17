@@ -1,0 +1,538 @@
+import { useEffect, useState } from 'react';
+import { AdPreviewScreen } from './components/AdPreviewScreen';
+import { AndroidShell } from './components/AndroidShell';
+import { AuthScreen } from './components/AuthScreen';
+import { BillingScreen } from './components/BillingScreen';
+import { BottomSheet } from './components/BottomSheet';
+import { CampaignDetailScreen } from './components/CampaignDetailScreen';
+import { CampaignFormSheet } from './components/CampaignFormSheet';
+import { DashboardScreen } from './components/DashboardScreen';
+import { EditAdCreativeScreen } from './components/EditAdCreativeScreen';
+import { PaymentActivityScreen } from './components/PaymentActivityScreen';
+import { SelectAccountScreen } from './components/SelectAccountScreen';
+import { TransactionDetailScreen } from './components/TransactionDetailScreen';
+import { useAdsStore } from './store/useAdsStore';
+import type { Campaign, DashboardTab, ScreenRoute } from './types/ads';
+
+const HIDE_BARS_STORAGE_KEY = 'meta_ads_hide_bars_v2';
+
+export default function App() {
+  const store = useAdsStore();
+  const [routeStack, setRouteStack] = useState<ScreenRoute[]>([{ name: 'dashboard' }]);
+  const [dashboardTab, setDashboardTab] = useState<DashboardTab>('home');
+  const [recentsOpen, setRecentsOpen] = useState(false);
+
+  const [hideSimulatedBars, setHideSimulatedBars] = useState<boolean>(() => {
+    try {
+      localStorage.removeItem('meta_ads_hide_simulated_bars');
+      return localStorage.getItem(HIDE_BARS_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(false);
+  const [manualFullscreen, setManualFullscreen] = useState<boolean>(false);
+  const [isTopLevelAndroidBrowser, setIsTopLevelAndroidBrowser] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HIDE_BARS_STORAGE_KEY, String(hideSimulatedBars));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [hideSimulatedBars]);
+
+  useEffect(() => {
+    const checkFs = () => {
+      const displayFs =
+        typeof window.matchMedia === 'function' &&
+        (window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.matchMedia('(display-mode: standalone)').matches);
+      const nativeFs = Boolean(document.fullscreenElement);
+      const viewportFull =
+        window.innerWidth <= 540 &&
+        window.screen?.height > 500 &&
+        window.innerHeight >= window.screen.height - 48;
+      setIsBrowserFullscreen(nativeFs || displayFs || viewportFull);
+
+      let inIframe = false;
+      try {
+        inIframe = window.self !== window.top;
+      } catch {
+        inIframe = true;
+      }
+      const isAndroidUA = /Android/i.test(navigator.userAgent);
+      setIsTopLevelAndroidBrowser(isAndroidUA && !inIframe && window.innerWidth <= 540);
+    };
+    checkFs();
+    document.addEventListener('fullscreenchange', checkFs);
+    window.addEventListener('resize', checkFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', checkFs);
+      window.removeEventListener('resize', checkFs);
+    };
+  }, []);
+
+  const isFullscreenActive = isBrowserFullscreen || manualFullscreen;
+  const showAndroidSystemBars =
+    !hideSimulatedBars && (isFullscreenActive || !isTopLevelAndroidBrowser);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && !manualFullscreen) {
+        setHideSimulatedBars(false);
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        } else {
+          setManualFullscreen(true);
+        }
+      } else {
+        setManualFullscreen(false);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      }
+    } catch {
+      // Fallback if iframe blocks native Fullscreen API
+      setHideSimulatedBars(false);
+      setManualFullscreen((v) => !v);
+    }
+  };
+
+  const [formState, setFormState] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    campaign: Campaign | null;
+  }>({ open: false, mode: 'create', campaign: null });
+
+  const currentRoute = routeStack[routeStack.length - 1] || { name: 'dashboard' };
+
+  const navigateTo = (next: ScreenRoute) => {
+    setRouteStack((prev) => [...prev, next]);
+  };
+
+  const goBack = () => {
+    if (formState.open) {
+      setFormState((s) => ({ ...s, open: false }));
+      return;
+    }
+    if (recentsOpen) {
+      setRecentsOpen(false);
+      return;
+    }
+    setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  };
+
+  const goHome = () => {
+    setFormState((s) => ({ ...s, open: false }));
+    setRecentsOpen(false);
+    setDashboardTab('home');
+    setRouteStack([{ name: 'dashboard' }]);
+  };
+
+  const handleLogout = () => {
+    setFormState({ open: false, mode: 'create', campaign: null });
+    setRecentsOpen(false);
+    setDashboardTab('home');
+    setRouteStack([{ name: 'dashboard' }]);
+    store.logoutAccount();
+  };
+
+  const isDarkBillingRoute =
+    store.isAuthenticated &&
+    (currentRoute.name === 'billing' ||
+      currentRoute.name === 'payment_activity' ||
+      currentRoute.name === 'transaction_detail');
+
+  const renderDashboard = () => (
+    <DashboardScreen
+      account={store.currentAccount}
+      campaigns={store.filteredCampaigns}
+      allAccountCampaignsCount={store.accountCampaigns.length}
+      activeCampaignsCount={store.activeCampaignsCount}
+      totalAmountSpent={store.totalAmountSpentForDate}
+      unreadNotificationsCount={store.getUnreadBadgeCount(store.currentAccount.id)}
+      dateFilter={store.dateFilter}
+      statusFilter={store.statusFilter}
+      sortField={store.sortField}
+      isRefreshing={store.isRefreshing}
+      dataSource={store.dataSource}
+      activeTab={dashboardTab}
+      isFullscreen={isFullscreenActive}
+      hideSimulatedBars={hideSimulatedBars}
+      cloudUser={store.cloudUser}
+      cloudSyncStatus={store.cloudSyncStatus}
+      cloudError={store.cloudError}
+      onConnectGoogle={store.connectGoogleCloud}
+      onDisconnectGoogle={store.disconnectGoogleCloud}
+      onRetryCloudSync={store.retryCloudSync}
+      onChangeTab={setDashboardTab}
+      onChangeDateFilter={store.setDateFilter}
+      onChangeStatusFilter={store.setStatusFilter}
+      onChangeSortField={store.setSortField}
+      onOpenSelectAccount={() => navigateTo({ name: 'select_account' })}
+      onOpenCampaignDetail={(id) => navigateTo({ name: 'campaign_detail', campaignId: id })}
+      onOpenCreateCampaign={() => setFormState({ open: true, mode: 'create', campaign: null })}
+      onOpenEditCampaign={(c) => setFormState({ open: true, mode: 'edit', campaign: c })}
+      onDuplicateCampaign={(id) => {
+        store.duplicateCampaign(id);
+      }}
+      onToggleCampaignStatus={(id) => {
+        void store.toggleCampaignStatus(id);
+      }}
+      onDeleteCampaign={(id) => {
+        store.deleteCampaign(id);
+      }}
+      onOpenBilling={() => navigateTo({ name: 'billing', accountId: store.currentAccount.id })}
+      onRefresh={() => {
+        void store.refreshData();
+      }}
+      onMarkNotificationsRead={() => store.markNotificationsRead(store.currentAccount.id)}
+      onResetWorkspace={store.resetTestWorkspace}
+      onToggleFullscreen={() => {
+        void toggleFullscreen();
+      }}
+      onToggleHideBars={() => setHideSimulatedBars((v) => !v)}
+      onLogout={handleLogout}
+    />
+  );
+
+  const renderScreen = () => {
+    if (!store.isAuthenticated) {
+      return (
+        <AuthScreen
+          savedAccounts={store.accounts}
+          cloudUser={store.cloudUser}
+          cloudSyncStatus={store.cloudSyncStatus}
+          cloudError={store.cloudError}
+          onConnectGoogle={store.connectGoogleCloud}
+          onDisconnectGoogle={store.disconnectGoogleCloud}
+          onLoginByUsername={(username) => {
+            const res = store.loginByUsername(username);
+            if (res.ok) {
+              setDashboardTab('home');
+              setRouteStack([{ name: 'dashboard' }]);
+            }
+            return res;
+          }}
+          onCreateAccount={(input) => {
+            const res = store.createAccount(input);
+            if (res.ok) {
+              setDashboardTab('home');
+              setRouteStack([{ name: 'dashboard' }]);
+            }
+            return res;
+          }}
+        />
+      );
+    }
+
+    if (currentRoute.name === 'select_account') {
+      return (
+        <SelectAccountScreen
+          currentAccount={store.currentAccount}
+          campaigns={store.campaigns}
+          onClose={goBack}
+          onOpenBillingForAccount={(accountId) => {
+            store.selectAccount(accountId);
+            navigateTo({ name: 'billing', accountId });
+          }}
+          onLogout={handleLogout}
+          onCreateAccount={store.createAccount}
+          onRenameAccountId={(oldId, newId) => {
+            const res = store.renameAccountId(oldId, newId);
+            if (res.ok) {
+              setRouteStack((prev) =>
+                prev.map((r) =>
+                  'accountId' in r && r.accountId === oldId ? { ...r, accountId: res.newId } : r
+                )
+              );
+            }
+            return res;
+          }}
+        />
+      );
+    }
+
+    if (currentRoute.name === 'campaign_detail') {
+      const campaign = store.campaigns.find((c) => c.id === currentRoute.campaignId);
+      if (!campaign) {
+        return renderDashboard();
+      }
+
+      const detailAccount =
+        store.accounts.find((a) => a.id === campaign.accountId) || store.currentAccount;
+
+      return (
+        <CampaignDetailScreen
+          account={detailAccount}
+          campaign={campaign}
+          initialDateFilter={store.dateFilter}
+          onBack={goBack}
+          onOpenEditCampaign={(c) => setFormState({ open: true, mode: 'edit', campaign: c })}
+          onDuplicateCampaign={(id) => {
+            const copy = store.duplicateCampaign(id);
+            if (copy) {
+              navigateTo({ name: 'campaign_detail', campaignId: copy.id });
+            }
+          }}
+          onToggleCampaignStatus={(id) => {
+            void store.toggleCampaignStatus(id);
+          }}
+          onDeleteCampaign={(id) => {
+            store.deleteCampaign(id);
+            goHome();
+          }}
+          onUpdateCampaign={store.updateCampaign}
+          onOpenEditAdCreative={(id) => navigateTo({ name: 'edit_ad_creative', campaignId: id })}
+          onOpenAdPreview={(id) => navigateTo({ name: 'ad_preview', campaignId: id })}
+          onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
+        />
+      );
+    }
+
+    if (currentRoute.name === 'edit_ad_creative') {
+      const campaign = store.campaigns.find((c) => c.id === currentRoute.campaignId);
+      if (campaign) {
+        return (
+          <EditAdCreativeScreen
+            campaign={campaign}
+            onBack={goBack}
+            onPublish={(patch) => {
+              store.updateCampaign(campaign.id, (prev) => ({
+                ...prev,
+                creative: {
+                  ...prev.creative,
+                  headline: patch.headline,
+                  primaryText: patch.primaryText,
+                  destinationUrl: patch.destinationUrl,
+                  ctaLabel: patch.ctaLabel,
+                  aiDisclosure: patch.aiDisclosure,
+                  websiteOptions: patch.websiteOptions,
+                },
+              }));
+              goBack();
+            }}
+          />
+        );
+      }
+    }
+
+    if (currentRoute.name === 'ad_preview') {
+      const campaign = store.campaigns.find((c) => c.id === currentRoute.campaignId);
+      if (campaign) {
+        return (
+          <AdPreviewScreen
+            campaign={campaign}
+            onBack={goBack}
+            onToggleLike={store.toggleAdLike}
+            onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
+          />
+        );
+      }
+    }
+
+    if (currentRoute.name === 'billing') {
+      const targetAcc =
+        store.accounts.find((a) => a.id === currentRoute.accountId) || store.currentAccount;
+      return (
+        <BillingScreen
+          account={targetAcc}
+          onBack={goBack}
+          onOpenPaymentActivity={() =>
+            navigateTo({ name: 'payment_activity', accountId: targetAcc.id })
+          }
+          onAddFunds={store.addFunds}
+          onAddPaymentMethod={store.addPaymentMethod}
+          onRemovePaymentMethod={store.removePaymentMethod}
+          onDismissTaxBanner={store.dismissTaxBanner}
+          onVerifyTaxInfo={store.verifyTaxInfo}
+          onUpdateBusinessInfo={store.updateBusinessInfo}
+        />
+      );
+    }
+
+    if (currentRoute.name === 'payment_activity') {
+      const targetAcc =
+        store.accounts.find((a) => a.id === currentRoute.accountId) || store.currentAccount;
+      const accTransactions = store.transactions.filter((t) => t.accountId === targetAcc.id);
+      return (
+        <PaymentActivityScreen
+          account={targetAcc}
+          transactions={accTransactions}
+          onBack={goBack}
+          onSelectTransaction={(txId) =>
+            navigateTo({
+              name: 'transaction_detail',
+              accountId: targetAcc.id,
+              transactionId: txId,
+            })
+          }
+        />
+      );
+    }
+
+    if (currentRoute.name === 'transaction_detail') {
+      const targetAcc =
+        store.accounts.find((a) => a.id === currentRoute.accountId) || store.currentAccount;
+      const tx = store.transactions.find((t) => t.id === currentRoute.transactionId);
+      if (tx) {
+        return (
+          <TransactionDetailScreen
+            account={targetAcc}
+            transaction={tx}
+            dataSource={store.dataSource}
+            onBack={goBack}
+          />
+        );
+      }
+    }
+
+    return renderDashboard();
+  };
+
+  return (
+    <AndroidShell
+      isDarkTheme={isDarkBillingRoute}
+      showTopStatusBar={showAndroidSystemBars}
+      showBottomNavBar={showAndroidSystemBars}
+      onPressRecents={() => setRecentsOpen((v) => !v)}
+      onPressHome={goHome}
+      onPressBack={goBack}
+    >
+      {renderScreen()}
+
+      {/* Create / Edit Campaign Sheet */}
+      {store.isAuthenticated && (
+        <CampaignFormSheet
+          open={formState.open}
+          mode={formState.mode}
+          currency={store.currentAccount.currency}
+          accountName={store.currentAccount.name}
+          activeDateFilter={store.dateFilter}
+          initialCampaign={
+            formState.campaign
+              ? store.campaigns.find((c) => c.id === formState.campaign?.id) || formState.campaign
+              : null
+          }
+          onClose={() => setFormState((s) => ({ ...s, open: false }))}
+          onCreate={(input) => {
+            const created = store.createCampaign(input);
+            if (input.adRunAmount && input.adRunAmount > 0) {
+              store.setDateFilter(
+                input.runScheduleMode === 'today_only'
+                  ? 'today'
+                  : input.runScheduleMode === 'custom'
+                    ? 'maximum'
+                    : 'yesterday'
+              );
+              goHome();
+            } else {
+              if (input.runScheduleMode === 'custom') {
+                store.setDateFilter('maximum');
+              } else if (input.targetDateKey) {
+                store.setDateFilter(input.targetDateKey);
+              }
+              if (input.splitIntoFourAdSets !== false) {
+                goHome();
+              } else {
+                navigateTo({ name: 'campaign_detail', campaignId: created.id });
+              }
+            }
+          }}
+          onSaveEdit={store.updateCampaign}
+          onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
+        />
+      )}
+
+      {/* Android Recents Quick Switcher */}
+      <BottomSheet
+        open={recentsOpen}
+        onClose={() => setRecentsOpen(false)}
+        title="App Navigation"
+        dark={isDarkBillingRoute}
+      >
+        <div className="px-4 py-2 space-y-2">
+          {store.isAuthenticated && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentsOpen(false);
+                  goHome();
+                }}
+                className={`w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] ${
+                  isDarkBillingRoute ? 'bg-[#233740] text-white' : 'bg-[#f4f6f9] text-[#1c1e21]'
+                }`}
+              >
+                Ads Manager Dashboard ({store.currentAccount.name})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentsOpen(false);
+                  navigateTo({ name: 'select_account' });
+                }}
+                className={`w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] ${
+                  isDarkBillingRoute ? 'bg-[#233740] text-white' : 'bg-[#f4f6f9] text-[#1c1e21]'
+                }`}
+              >
+                Account Details &amp; New Account
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentsOpen(false);
+                  navigateTo({ name: 'billing', accountId: store.currentAccount.id });
+                }}
+                className={`w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] ${
+                  isDarkBillingRoute ? 'bg-[#233740] text-white' : 'bg-[#f4f6f9] text-[#1c1e21]'
+                }`}
+              >
+                Billing &amp; Payments
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRecentsOpen(false);
+                  navigateTo({ name: 'payment_activity', accountId: store.currentAccount.id });
+                }}
+                className={`w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] ${
+                  isDarkBillingRoute ? 'bg-[#233740] text-white' : 'bg-[#f4f6f9] text-[#1c1e21]'
+                }`}
+              >
+                Payment Activity
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setRecentsOpen(false);
+              void toggleFullscreen();
+            }}
+            className={`w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] ${
+              isDarkBillingRoute ? 'bg-[#233740] text-white' : 'bg-[#e7f3ff] text-[#1464d6]'
+            }`}
+          >
+            {isFullscreenActive
+              ? 'Exit Full Screen Mode'
+              : 'Enter Full Screen Mode'}
+          </button>
+
+          {store.isAuthenticated && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full px-4 py-3 rounded-xl text-left font-semibold text-[14px] bg-[#fee4e2]/80 text-[#b42318]"
+            >
+              Log out (@{store.currentAccount.username})
+            </button>
+          )}
+        </div>
+      </BottomSheet>
+    </AndroidShell>
+  );
+}

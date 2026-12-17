@@ -1,0 +1,576 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Globe,
+  MessageSquare,
+  MoreHorizontal,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  ThumbsUp,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { Campaign } from '../types/ads';
+import { formatDuration } from '../utils/format';
+import { AdCreativeVisual } from './AdCreativeVisual';
+import { BottomSheet } from './BottomSheet';
+import {
+  FacebookCircleIcon,
+  FacebookShareArrowIcon,
+  InstagramOutlineIcon,
+} from './MetaIcons';
+
+interface AdPreviewScreenProps {
+  campaign: Campaign;
+  onBack: () => void;
+  onToggleLike: (campaignId: string) => void;
+  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<void>;
+}
+
+export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
+  campaign,
+  onBack,
+  onToggleLike,
+  onEnsureMediaLoaded,
+}) => {
+  const { creative } = campaign;
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [activePlacement, setActivePlacement] = useState<'feed' | 'stories'>('feed');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [totalSec, setTotalSec] = useState(creative.durationSeconds || 14);
+  const [showPrimaryText, setShowPrimaryText] = useState(false);
+  const [destinationSheetOpen, setDestinationSheetOpen] = useState(false);
+  const [commentSheetOpen, setCommentSheetOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [comments, setComments] = useState<{ author: string; text: string }[]>([]);
+  const [newComment, setNewComment] = useState('');
+
+  const [isLoadingCloudMedia, setIsLoadingCloudMedia] = useState(false);
+
+  const hasVideoElement =
+    creative.mediaType === 'Video' &&
+    Boolean(
+      creative.customMediaDataUrl?.startsWith('data:video') ||
+        creative.mediaRefId ||
+        creative.defaultVideoUrl ||
+        creative.creativeVariant === 'portrait_red'
+    );
+
+  // Hydrate full video from cloud if opened on a new browser before background sync completed
+  useEffect(() => {
+    if (
+      creative.mediaType !== 'Video' ||
+      creative.customMediaDataUrl ||
+      !creative.mediaRefId ||
+      !onEnsureMediaLoaded
+    ) {
+      setIsLoadingCloudMedia(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingCloudMedia(true);
+    void onEnsureMediaLoaded(campaign).finally(() => {
+      if (!cancelled) {
+        setIsLoadingCloudMedia(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [campaign, creative.mediaType, creative.customMediaDataUrl, creative.mediaRefId, onEnsureMediaLoaded]);
+
+  // Pause video cleanly when switching placement or leaving Ad Preview
+  useEffect(() => {
+    return () => {
+      videoRef.current?.pause();
+    };
+  }, [activePlacement]);
+
+  const switchPlacement = (next: 'feed' | 'stories') => {
+    videoRef.current?.pause();
+    setIsPlaying(false);
+    setActivePlacement(next);
+  };
+
+  // Sync play/pause for non-video fallback
+  useEffect(() => {
+    if (hasVideoElement || !isPlaying) return;
+    const interval = setInterval(() => {
+      setElapsedSec((prev) => {
+        if (prev + 1 >= totalSec) return 0;
+        return prev + 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [hasVideoElement, isPlaying, totalSec]);
+
+  // Sync mute state to HTMLVideoElement
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = isMuted;
+    }
+  }, [isMuted]);
+
+  const togglePlayPause = () => {
+    const next = !isPlaying;
+    setIsPlaying(next);
+    const v = videoRef.current;
+    if (v) {
+      if (next) {
+        v.muted = isMuted;
+        v.play().catch(() => {
+          // If unmuted autoplay is blocked, retry muted
+          v.muted = true;
+          setIsMuted(true);
+          v.play().catch(() => {});
+        });
+      } else {
+        v.pause();
+      }
+    }
+  };
+
+  const handleSeek = (val: number) => {
+    setElapsedSec(val);
+    if (videoRef.current) {
+      videoRef.current.currentTime = val;
+    }
+  };
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2200);
+  };
+
+  const progressPct = totalSec > 0 ? Math.min(100, (elapsedSec / totalSec) * 100) : 0;
+
+  const handleCopyDestination = async () => {
+    try {
+      await navigator.clipboard.writeText(creative.destinationUrl);
+      showToast('Destination URL copied');
+    } catch {
+      showToast('URL ready to open');
+    }
+  };
+
+  const handleAddComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newComment.trim()) return;
+    setComments((prev) => [...prev, { author: 'Preview User', text: newComment.trim() }]);
+    setNewComment('');
+  };
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 bg-white relative animate-[slideInRight_300ms_cubic-bezier(0.22,1,0.36,1)]">
+      {/* Top White App Bar */}
+      <header className="shrink-0 h-[3.125rem] px-[0.75rem] bg-white flex items-center gap-[0.75rem]">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to campaign details"
+          className="w-[2.25rem] h-[2.25rem] -ml-[0.25rem] rounded-full flex items-center justify-center text-[#1c1e21] hover:bg-black/5"
+        >
+          <ArrowLeft className="w-[1.25rem] h-[1.25rem] stroke-[1.9]" />
+        </button>
+        <h1 className="text-[1.0625rem] font-medium text-[#1c1e21]">Ad preview</h1>
+      </header>
+
+      {/* Scrollable Placement Previews */}
+      <div className="flex-1 overflow-y-auto no-scrollbar bg-white">
+        {/* Placement 1 Header Bar: MOBILE FEED */}
+        <button
+          type="button"
+          onClick={() => switchPlacement('feed')}
+          className="w-full px-3.5 py-2.5 bg-[#dde1e7] border-y border-[#d2d7df] flex items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-2">
+            <FacebookCircleIcon className="w-5 h-5 text-[#4b4f56]" />
+            <span className="text-[12px] font-medium tracking-wider text-[#4b4f56] uppercase">
+              MOBILE FEED
+            </span>
+          </div>
+          <SlidersHorizontal
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowPrimaryText((v) => !v);
+            }}
+            className="w-4 h-4 text-[#4b4f56]"
+          />
+        </button>
+
+        {/* Facebook Mobile Feed Card on pure white surround matching Video frame_024 */}
+        {activePlacement === 'feed' && (
+          <div className="bg-white px-9 py-2">
+            <div className="bg-white">
+              {/* Post Header */}
+              <div className="px-3 py-2.5 flex items-center justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full overflow-hidden border border-black/10 shrink-0">
+                    <AdCreativeVisual creative={creative} size="avatar" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium text-[#050505] truncate leading-tight">
+                      {creative.pageName}
+                    </div>
+                    <div className="flex items-center gap-1 text-[11.5px] text-[#65676b] mt-0.5">
+                      <span>Ad</span>
+                      <span>·</span>
+                      <Globe className="w-3 h-3" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-0.5 text-[#4b4f56]">
+                  <button
+                    type="button"
+                    onClick={() => setShowPrimaryText((v) => !v)}
+                    aria-label="Toggle ad text"
+                    className="w-7 h-7 rounded-full hover:bg-black/5 flex items-center justify-center"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    aria-label="Close preview"
+                    className="w-7 h-7 rounded-full hover:bg-black/5 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {showPrimaryText && creative.primaryText && (
+                <div className="px-3 pb-2 text-[12.5px] text-[#050505] leading-snug">
+                  {creative.primaryText}
+                </div>
+              )}
+
+              {/* Video / Photo Preview Frame */}
+              <div
+                className="relative w-full aspect-[4/4.35] bg-[#18191a] overflow-hidden cursor-pointer"
+                onClick={togglePlayPause}
+              >
+                <AdCreativeVisual
+                  creative={creative}
+                  size="feed"
+                  isPlaying={isPlaying}
+                  isMuted={isMuted}
+                  videoRef={videoRef}
+                  onVideoTimeUpdate={(cur, dur) => {
+                    setElapsedSec(cur);
+                    if (dur && Number.isFinite(dur)) {
+                      setTotalSec(Math.max(1, Math.round(dur)));
+                    }
+                  }}
+                  onVideoEnded={() => {
+                    setIsPlaying(false);
+                    setElapsedSec(0);
+                  }}
+                />
+
+                {/* Center Play Overlay Button or Cloud Media Loading */}
+                {isLoadingCloudMedia && creative.mediaType === 'Video' ? (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                    <div className="px-3.5 py-2 rounded-full bg-black/75 text-white text-[12px] font-medium flex items-center gap-2 shadow">
+                      <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                      <span>Loading video...</span>
+                    </div>
+                  </div>
+                ) : (
+                  !isPlaying &&
+                  creative.mediaType === 'Video' && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/10">
+                      <div className="w-13 h-13 rounded-full bg-black/45 border border-white/60 flex items-center justify-center text-white shadow-md">
+                        <Play className="w-6 h-6 fill-white ml-0.5" />
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {/* Video Controls Bar with blue scrubber fill matching Video 00:45-00:59 */}
+                {creative.mediaType === 'Video' && (
+                  <div
+                    className="absolute bottom-0 inset-x-0 px-2.5 py-2 bg-gradient-to-t from-black/75 via-black/35 to-transparent flex items-center gap-2 text-white"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                      className="w-6 h-6 flex items-center justify-center shrink-0"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-3.5 h-3.5 fill-white" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                      )}
+                    </button>
+
+                    <span className="text-[11.5px] font-medium tabular-nums shrink-0">
+                      {formatDuration(Math.floor(elapsedSec))} / {formatDuration(totalSec)}
+                    </span>
+
+                    <div
+                      className="flex-1 h-4 flex items-center cursor-pointer relative"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        handleSeek(ratio * totalSec);
+                      }}
+                    >
+                      <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                        <div
+                          className="h-full bg-[#1877f2] rounded-full relative"
+                          style={{ width: `${progressPct}%` }}
+                        >
+                          <span className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#1877f2] shadow" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsMuted((m) => !m)}
+                      aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                      className="w-6 h-6 flex items-center justify-center shrink-0"
+                    >
+                      {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Destination URL + Learn more bar */}
+              <div className="px-3 py-2.5 bg-[#eff0f5] flex items-center justify-between gap-2.5">
+                <span className="text-[12.5px] font-medium text-[#1c1e21] truncate">
+                  {creative.destinationUrl}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDestinationSheetOpen(true)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#e4e5ea] hover:bg-[#d8dadf] text-[12.5px] font-medium text-[#1c1e21] whitespace-nowrap shrink-0"
+                >
+                  {creative.ctaLabel}
+                </button>
+              </div>
+
+              {/* Reaction Count Row */}
+              <div className="px-3 py-2 flex items-center gap-1.5 border-b border-[#e4e6eb]">
+                <span className="w-4 h-4 rounded-full bg-[#1877f2] flex items-center justify-center">
+                  <ThumbsUp className="w-2.5 h-2.5 text-white fill-white" />
+                </span>
+                <span className="text-[12.5px] text-[#65676b] tabular-nums">{creative.likesCount}</span>
+                {comments.length + creative.commentsCount > 0 && (
+                  <span className="ml-auto text-[11.5px] text-[#65676b] tabular-nums">
+                    {comments.length + creative.commentsCount} comments
+                  </span>
+                )}
+              </div>
+
+              {/* Social Action Bar: Like, Comment, Share */}
+              <div className="grid grid-cols-3 h-9 text-[12.5px] font-medium text-[#65676b]">
+                <button
+                  type="button"
+                  onClick={() => onToggleLike(campaign.id)}
+                  className={`flex items-center justify-center gap-1.5 hover:bg-black/[0.03] ${
+                    creative.isLiked ? 'text-[#1877f2]' : ''
+                  }`}
+                >
+                  <ThumbsUp className={`w-4 h-4 ${creative.isLiked ? 'fill-[#1877f2]' : ''}`} />
+                  <span>Like</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCommentSheetOpen(true)}
+                  className="flex items-center justify-center gap-1.5 hover:bg-black/[0.03]"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Comment</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => showToast('Ad preview link copied')}
+                  className="flex items-center justify-center gap-1.5 hover:bg-black/[0.03]"
+                >
+                  <FacebookShareArrowIcon className="w-4 h-4" />
+                  <span>Share</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Placement 2 Header Bar: INSTAGRAM STORIES */}
+        <button
+          type="button"
+          onClick={() => switchPlacement(activePlacement === 'stories' ? 'feed' : 'stories')}
+          className="w-full px-3.5 py-2.5 mt-1 bg-[#dde1e7] border-y border-[#d2d7df] flex items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-2">
+            <InstagramOutlineIcon className="w-5 h-5 text-[#4b4f56]" />
+            <span className="text-[12px] font-medium tracking-wider text-[#4b4f56] uppercase">
+              INSTAGRAM STORIES
+            </span>
+          </div>
+          <SlidersHorizontal className="w-4 h-4 text-[#4b4f56]" />
+        </button>
+
+        {/* Expandable Instagram Stories 9:16 Preview */}
+        {activePlacement === 'stories' && (
+          <div className="p-4 flex justify-center bg-[#f0f2f5]">
+            <div
+              className="w-[290px] aspect-[9/16] rounded-2xl overflow-hidden bg-black relative shadow-lg cursor-pointer"
+              onClick={togglePlayPause}
+            >
+              <AdCreativeVisual
+                creative={creative}
+                size="story"
+                isPlaying={isPlaying}
+                isMuted={isMuted}
+                videoRef={videoRef}
+                onVideoTimeUpdate={(cur, dur) => {
+                  setElapsedSec(cur);
+                  if (dur && Number.isFinite(dur)) setTotalSec(Math.max(1, Math.round(dur)));
+                }}
+                onVideoEnded={() => {
+                  setIsPlaying(false);
+                  setElapsedSec(0);
+                }}
+              />
+
+              {/* Story Progress Bar & Header */}
+              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 to-transparent">
+                <div className="h-0.5 bg-white/35 rounded-full overflow-hidden mb-2.5">
+                  <div
+                    className="h-full bg-white transition-all duration-300"
+                    style={{ width: `${Math.max(15, progressPct)}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-white">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-full overflow-hidden border border-white/40">
+                      <AdCreativeVisual creative={creative} size="avatar" />
+                    </div>
+                    <div>
+                      <div className="text-[12px] font-bold leading-none">{creative.pageHandle}</div>
+                      <div className="text-[10px] text-white/80 mt-0.5">Sponsored</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      switchPlacement('feed');
+                    }}
+                    className="w-7 h-7 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Story Bottom CTA Pill */}
+              <div
+                className="absolute bottom-4 inset-x-4 flex flex-col items-center gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => setDestinationSheetOpen(true)}
+                  className="px-5 py-2 rounded-full bg-white text-[#1c1e21] text-[13px] font-bold shadow-md"
+                >
+                  {creative.ctaLabel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Toast Feedback */}
+      {toastMsg && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-[#1c1e21] text-white text-[12px] font-medium shadow-lg z-30">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Destination URL Preview Sheet */}
+      <BottomSheet
+        open={destinationSheetOpen}
+        onClose={() => setDestinationSheetOpen(false)}
+        title="Ad destination"
+      >
+        <div className="px-5 py-2 space-y-4">
+          <div className="p-3.5 rounded-xl bg-[#f4f6f9] border border-[#dce1e7]">
+            <div className="text-[11px] font-semibold text-[#65676b] uppercase tracking-wide mb-1">
+              Destination URL
+            </div>
+            <div className="text-[13px] font-medium text-[#1877f2] break-all">
+              {creative.destinationUrl}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={handleCopyDestination}
+              className="h-11 rounded-xl bg-[#1877f2] text-white text-[14px] font-semibold"
+            >
+              Copy URL
+            </button>
+            <button
+              type="button"
+              onClick={() => setDestinationSheetOpen(false)}
+              className="h-11 rounded-xl border border-[#dce1e7] text-[#1c1e21] text-[14px] font-semibold"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Comment Preview Sheet */}
+      <BottomSheet
+        open={commentSheetOpen}
+        onClose={() => setCommentSheetOpen(false)}
+        title="Ad comments preview"
+      >
+        <div className="px-5 py-2 space-y-3">
+          {comments.length === 0 ? (
+            <p className="text-[13px] text-[#65676b] text-center py-4">
+              No comments yet in this preview. Add a test comment below.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {comments.map((c, idx) => (
+                <div key={idx} className="p-2.5 rounded-xl bg-[#f0f2f5] text-[13px]">
+                  <div className="font-bold text-[#050505]">{c.author}</div>
+                  <div className="text-[#1c1e21] mt-0.5">{c.text}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          <form onSubmit={handleAddComment} className="flex gap-2 pt-1">
+            <input
+              type="text"
+              value={newComment}
+              onChange={(e) => setNewComment(e.target.value)}
+              placeholder="Write a test comment..."
+              className="flex-1 h-10 px-3 rounded-full bg-[#f0f2f5] text-[13px] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="px-4 h-10 rounded-full bg-[#1877f2] text-white text-[13px] font-semibold"
+            >
+              Post
+            </button>
+          </form>
+        </div>
+      </BottomSheet>
+    </div>
+  );
+};

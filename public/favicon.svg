@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#fafafe" />
+    </linearGradient>
+    <linearGradient id="swirlGrad" x1="9.2" y1="2.0" x2="16.5" y2="22.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e754ff" />
+      <stop offset="32%" stop-color="#ba4eff" />
+      <stop offset="68%" stop-color="#7646ff" />
+      <stop offset="100%" stop-color="#4941ff" />
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#bgGrad)" stroke="#e2e5ed" stroke-width="2" />
+  <g transform="translate(8 8) scale(2)" fill="url(#swirlGrad)">
+    <ellipse cx="12" cy="4.45" rx="3.55" ry="2.38" transform="rotate(55 12 4.45)" />
+    <ellipse cx="17.90" cy="7.29" rx="3.55" ry="2.38" transform="rotate(106.43 17.90 7.29)" />
+    <ellipse cx="19.36" cy="13.68" rx="3.55" ry="2.38" transform="rotate(157.86 19.36 13.68)" />
+    <ellipse cx="15.28" cy="18.80" rx="3.55" ry="2.38" transform="rotate(209.29 15.28 18.80)" />
+    <ellipse cx="8.72" cy="18.80" rx="3.55" ry="2.38" transform="rotate(260.71 8.72 18.80)" />
+    <ellipse cx="4.64" cy="13.68" rx="3.55" ry="2.38" transform="rotate(312.14 4.64 13.68)" />
+    <ellipse cx="6.10" cy="7.29" rx="3.55" ry="2.38" transform="rotate(363.57 6.10 7.29)" />
+  </g>
+</svg>
