@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AdPreviewScreen } from './components/AdPreviewScreen';
-import { AndroidShell, type BatteryIconStyle } from './components/AndroidShell';
+import {
+  ALL_STATUS_NOTIF_ICONS,
+  AndroidShell,
+  DEFAULT_STATUS_NOTIF_ICONS,
+  useDeviceBattery,
+  type BatteryIconStyle,
+  type StatusNotifIconId,
+} from './components/AndroidShell';
 import { AuthScreen } from './components/AuthScreen';
 import { BillingScreen } from './components/BillingScreen';
 import { BottomSheet } from './components/BottomSheet';
@@ -16,10 +23,14 @@ import type { Campaign, DashboardTab, ScreenRoute } from './types/ads';
 
 const HIDE_BARS_STORAGE_KEY = 'meta_ads_hide_bars_v2';
 const BATTERY_STYLE_STORAGE_KEY = 'meta_ads_battery_style_v1';
+const BATTERY_MANUAL_STORAGE_KEY = 'meta_ads_battery_manual_v1';
+const STATUS_NOTIFS_STORAGE_KEY = 'meta_ads_status_notifs_v1';
 const BOTTOM_NAV_STYLE_STORAGE_KEY = 'meta_ads_bottom_nav_style_by_acc_v1';
+const VALID_STATUS_NOTIF_IDS = new Set<string>(ALL_STATUS_NOTIF_ICONS.map((item) => item.id));
 
 export default function App() {
   const store = useAdsStore();
+  const liveBattery = useDeviceBattery();
   const [routeStack, setRouteStack] = useState<ScreenRoute[]>([{ name: 'dashboard' }]);
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('home');
   const [recentsOpen, setRecentsOpen] = useState(false);
@@ -82,6 +93,56 @@ export default function App() {
     return {};
   });
 
+  const [manualBattery, setManualBattery] = useState<{ pct: number; charging: boolean } | null>(() => {
+    try {
+      const raw = localStorage.getItem(BATTERY_MANUAL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { pct?: unknown; charging?: unknown };
+        if (parsed && typeof parsed.pct === 'number' && Number.isFinite(parsed.pct)) {
+          return {
+            pct: Math.max(1, Math.min(100, Math.round(parsed.pct))),
+            charging: Boolean(parsed.charging),
+          };
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return null;
+  });
+
+  const [statusNotifPrefs, setStatusNotifPrefs] = useState<{
+    icons: StatusNotifIconId[];
+    showDot: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem(STATUS_NOTIFS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { icons?: unknown; showDot?: unknown };
+        if (parsed && Array.isArray(parsed.icons)) {
+          const seen = new Set<StatusNotifIconId>();
+          const clean: StatusNotifIconId[] = [];
+          for (const entry of parsed.icons) {
+            if (typeof entry === 'string' && VALID_STATUS_NOTIF_IDS.has(entry)) {
+              const id = entry as StatusNotifIconId;
+              if (!seen.has(id)) {
+                seen.add(id);
+                clean.push(id);
+              }
+            }
+          }
+          return {
+            icons: clean,
+            showDot: typeof parsed.showDot === 'boolean' ? parsed.showDot : true,
+          };
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return { icons: DEFAULT_STATUS_NOTIF_ICONS, showDot: true };
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem(HIDE_BARS_STORAGE_KEY, String(hideSimulatedBars));
@@ -97,6 +158,26 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [batteryStyle]);
+
+  useEffect(() => {
+    try {
+      if (manualBattery === null) {
+        localStorage.removeItem(BATTERY_MANUAL_STORAGE_KEY);
+      } else {
+        localStorage.setItem(BATTERY_MANUAL_STORAGE_KEY, JSON.stringify(manualBattery));
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [manualBattery]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STATUS_NOTIFS_STORAGE_KEY, JSON.stringify(statusNotifPrefs));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [statusNotifPrefs]);
 
   useEffect(() => {
     try {
@@ -227,6 +308,17 @@ export default function App() {
       showAndroidSystemBars={showAndroidSystemBars}
       batteryStyle={batteryStyle}
       onChangeBatteryStyle={setBatteryStyle}
+      liveBattery={liveBattery}
+      manualBattery={manualBattery}
+      onChangeManualBattery={setManualBattery}
+      statusNotifIcons={statusNotifPrefs.icons}
+      onChangeStatusNotifIcons={(icons) =>
+        setStatusNotifPrefs((prev) => ({ ...prev, icons }))
+      }
+      showNotifMoreDot={statusNotifPrefs.showDot}
+      onChangeShowNotifMoreDot={(showDot) =>
+        setStatusNotifPrefs((prev) => ({ ...prev, showDot }))
+      }
       bottomNavStyle={bottomNavStyleByAccount[store.currentAccount.id] || 'classic_3'}
       onChangeBottomNavStyle={(nextStyle) => {
         const accId = store.currentAccount.id;
@@ -473,6 +565,18 @@ export default function App() {
       showTopStatusBar={showAndroidSystemBars}
       showBottomNavBar={showAndroidSystemBars}
       batteryStyle={batteryStyle}
+      batteryPct={
+        liveBattery.supported && manualBattery === null
+          ? liveBattery.pct
+          : (manualBattery?.pct ?? liveBattery.pct)
+      }
+      batteryCharging={
+        liveBattery.supported && manualBattery === null
+          ? liveBattery.charging
+          : (manualBattery?.charging ?? liveBattery.charging)
+      }
+      statusNotifIcons={statusNotifPrefs.icons}
+      showNotifMoreDot={statusNotifPrefs.showDot}
       onPressRecents={() => setRecentsOpen((v) => !v)}
       onPressHome={goHome}
       onPressBack={goBack}

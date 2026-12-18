@@ -249,20 +249,202 @@ export const StatusBatteryIcon: React.FC<{
   );
 };
 
+export type StatusNotifIconId =
+  | 'whatsapp'
+  | 'messages'
+  | 'messenger'
+  | 'telegram'
+  | 'instagram'
+  | 'facebook'
+  | 'gmail';
+
+export const ALL_STATUS_NOTIF_ICONS: { id: StatusNotifIconId; label: string }[] = [
+  { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'messages', label: 'Messages' },
+  { id: 'messenger', label: 'Messenger' },
+  { id: 'telegram', label: 'Telegram' },
+  { id: 'instagram', label: 'Instagram' },
+  { id: 'facebook', label: 'Facebook' },
+  { id: 'gmail', label: 'Gmail' },
+];
+
+export const DEFAULT_STATUS_NOTIF_ICONS: StatusNotifIconId[] = [
+  'whatsapp',
+  'messages',
+  'instagram',
+  'facebook',
+];
+
+export const StatusNotifGlyph: React.FC<{
+  id: StatusNotifIconId;
+  className?: string;
+}> = ({ id, className = 'w-[0.75rem] h-[0.75rem] shrink-0' }) => {
+  switch (id) {
+    case 'whatsapp':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M12.04 2a9.93 9.93 0 0 0-8.6 14.87L2 22l5.28-1.38A9.94 9.94 0 1 0 12.04 2Zm0 18.14a8.2 8.2 0 0 1-4.18-1.14l-.3-.18-3.13.82.84-3.05-.2-.31a8.21 8.21 0 1 1 6.97 3.86Zm4.5-6.15c-.25-.12-1.46-.72-1.69-.8-.22-.08-.39-.12-.55.12-.17.25-.64.8-.78.97-.14.16-.29.19-.54.06a6.75 6.75 0 0 1-1.99-1.23 7.5 7.5 0 0 1-1.38-1.71c-.14-.25-.02-.38.11-.5.11-.11.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.43-.06-.12-.55-1.33-.76-1.82-.2-.48-.4-.41-.55-.42h-.47c-.16 0-.43.06-.66.31-.22.25-.86.84-.86 2.05 0 1.21.88 2.38 1 2.54.13.17 1.73 2.64 4.19 3.7.59.25 1.04.4 1.4.52.59.19 1.12.16 1.54.1.47-.07 1.46-.6 1.67-1.17.2-.58.2-1.07.14-1.17-.06-.1-.23-.16-.47-.29Z" />
+        </svg>
+      );
+    case 'messages':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+          <path
+            d="M4.5 4.2h15a2.3 2.3 0 0 1 2.3 2.3v9a2.3 2.3 0 0 1-2.3 2.3H9l-4.2 3v-3h-.3a2.3 2.3 0 0 1-2.3-2.3v-9a2.3 2.3 0 0 1 2.3-2.3Z"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinejoin="round"
+          />
+          <line x1="7.2" y1="9.2" x2="16.8" y2="9.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          <line x1="7.2" y1="13" x2="13.4" y2="13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'messenger':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M12 2C6.37 2 2 6.13 2 11.7c0 2.91 1.19 5.44 3.14 7.17.16.14.26.35.27.57l.05 1.78a.8.8 0 0 0 1.12.71l1.98-.87c.17-.08.36-.09.54-.04.9.25 1.88.38 2.9.38 5.63 0 10-4.13 10-9.7C22 6.13 17.63 2 12 2Zm6.01 7.47-2.94 4.66a1.5 1.5 0 0 1-2.17.4l-2.34-1.75a.6.6 0 0 0-.72 0l-3.16 2.4c-.42.32-.97-.19-.69-.64l2.94-4.66a1.5 1.5 0 0 1 2.17-.4l2.34 1.75a.6.6 0 0 0 .72 0l3.16-2.4c.42-.32.97.19.69.64Z" />
+        </svg>
+      );
+    case 'telegram':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M20.67 3.72 2.93 10.56c-1.21.48-1.2 1.16-.22 1.46l4.55 1.42 10.54-6.65c.5-.3.95-.14.58.19l-8.54 7.71-.31 4.69c.46 0 .66-.21.92-.46l2.21-2.15 4.6 3.4c.85.47 1.46.23 1.67-.79l3.02-14.23c.31-1.24-.47-1.8-1.28-1.43Z" />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+          <rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" strokeWidth="2.1" />
+          <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="2" />
+          <circle cx="17.3" cy="6.7" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+          <path d="M12 2C6.477 2 2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.879V14.89h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.989C18.343 21.129 22 16.99 22 12c0-5.523-4.477-10-10-10z" />
+        </svg>
+      );
+    case 'gmail':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+          <rect x="2.5" y="4.8" width="19" height="14.4" rx="2.4" stroke="currentColor" strokeWidth="2.1" />
+          <path
+            d="m3.5 6.4 8.5 6.3 8.5-6.3"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+  }
+};
+
+export interface DeviceBatteryState {
+  supported: boolean;
+  checked: boolean;
+  pct: number;
+  charging: boolean;
+}
+
+interface BatteryManagerLike {
+  level: number;
+  charging: boolean;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+export function useDeviceBattery(): DeviceBatteryState {
+  const [state, setState] = useState<DeviceBatteryState>({
+    supported: false,
+    checked: false,
+    pct: 76,
+    charging: false,
+  });
+
+  useEffect(() => {
+    const nav = navigator as unknown as {
+      getBattery?: () => Promise<BatteryManagerLike>;
+    };
+
+    if (typeof nav.getBattery !== 'function') {
+      setState((prev) => ({ ...prev, supported: false, checked: true }));
+      return;
+    }
+
+    let cancelled = false;
+    let batteryRef: BatteryManagerLike | null = null;
+
+    const syncFromBattery = () => {
+      if (cancelled || !batteryRef) return;
+      const pct = Math.max(1, Math.min(100, Math.round(batteryRef.level * 100)));
+      setState({
+        supported: true,
+        checked: true,
+        pct,
+        charging: Boolean(batteryRef.charging),
+      });
+    };
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromBattery();
+      }
+    };
+
+    nav
+      .getBattery()
+      .then((bat) => {
+        if (cancelled) return;
+        batteryRef = bat;
+        syncFromBattery();
+        bat.addEventListener?.('levelchange', syncFromBattery);
+        bat.addEventListener?.('chargingchange', syncFromBattery);
+        document.addEventListener('visibilitychange', handleResume);
+        window.addEventListener('focus', syncFromBattery);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setState((prev) => ({ ...prev, supported: false, checked: true }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      batteryRef?.removeEventListener?.('levelchange', syncFromBattery);
+      batteryRef?.removeEventListener?.('chargingchange', syncFromBattery);
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', syncFromBattery);
+    };
+  }, []);
+
+  return state;
+}
+
+function formatDeviceTime12h(d: Date): string {
+  const h = d.getHours() % 12 || 12;
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
 interface AndroidShellProps {
   children: React.ReactNode;
   isDarkTheme?: boolean;
   showTopStatusBar?: boolean;
   showBottomNavBar?: boolean;
   batteryStyle?: BatteryIconStyle;
+  batteryPct?: number;
+  batteryCharging?: boolean;
+  statusNotifIcons?: StatusNotifIconId[];
+  showNotifMoreDot?: boolean;
   onPressRecents?: () => void;
   onPressHome?: () => void;
   onPressBack?: () => void;
 }
 
-interface BatteryManagerLike {
-  level: number;
-  charging: boolean;
+interface NetworkInfoLike {
+  effectiveType?: string;
   addEventListener?: (type: string, listener: () => void) => void;
   removeEventListener?: (type: string, listener: () => void) => void;
 }
@@ -273,64 +455,80 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
   showTopStatusBar = true,
   showBottomNavBar = true,
   batteryStyle = 'classic',
+  batteryPct = 76,
+  batteryCharging = false,
+  statusNotifIcons = DEFAULT_STATUS_NOTIF_ICONS,
+  showNotifMoreDot = true,
   onPressRecents,
   onPressHome,
   onPressBack,
 }) => {
-  const [timeStr, setTimeStr] = useState(() => {
-    const d = new Date();
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  });
-  const [batteryPct, setBatteryPct] = useState<number>(59);
-  const [batteryCharging, setBatteryCharging] = useState<boolean>(false);
+  const [timeStr, setTimeStr] = useState(() => formatDeviceTime12h(new Date()));
   const [networkLabel, setNetworkLabel] = useState<string>('5G');
 
   useEffect(() => {
-    const updateClock = () => {
-      const d = new Date();
-      setTimeStr(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
+    let alignTimer: number | null = null;
+    let minuteTimer: number | null = null;
+
+    const updateClock = () => setTimeStr(formatDeviceTime12h(new Date()));
+
+    const scheduleClock = () => {
+      if (alignTimer !== null) window.clearTimeout(alignTimer);
+      if (minuteTimer !== null) window.clearInterval(minuteTimer);
+      updateClock();
+      const now = new Date();
+      const msUntilNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50;
+      alignTimer = window.setTimeout(() => {
+        updateClock();
+        minuteTimer = window.setInterval(updateClock, 60000);
+      }, Math.max(250, msUntilNextMinute));
     };
-    const timer = setInterval(updateClock, 15000);
-    return () => clearInterval(timer);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') scheduleClock();
+    };
+
+    scheduleClock();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', scheduleClock);
+
+    return () => {
+      if (alignTimer !== null) window.clearTimeout(alignTimer);
+      if (minuteTimer !== null) window.clearInterval(minuteTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', scheduleClock);
+    };
   }, []);
 
   useEffect(() => {
-    const nav = navigator as unknown as {
-      getBattery?: () => Promise<BatteryManagerLike>;
-      connection?: { effectiveType?: string };
-    };
+    const nav = navigator as unknown as { connection?: NetworkInfoLike };
+    const conn = nav.connection;
 
-    let batteryRef: BatteryManagerLike | null = null;
-    const handleBatteryChange = () => {
-      if (batteryRef) {
-        setBatteryPct(Math.round(batteryRef.level * 100));
-        setBatteryCharging(Boolean(batteryRef.charging));
+    const updateNetwork = () => {
+      if (conn?.effectiveType) {
+        const et = conn.effectiveType;
+        setNetworkLabel(et === '4g' ? '5G' : et.toUpperCase());
       }
     };
 
-    if (typeof nav.getBattery === 'function') {
-      nav
-        .getBattery()
-        .then((bat) => {
-          batteryRef = bat;
-          setBatteryPct(Math.round(bat.level * 100));
-          setBatteryCharging(Boolean(bat.charging));
-          bat.addEventListener?.('levelchange', handleBatteryChange);
-          bat.addEventListener?.('chargingchange', handleBatteryChange);
-        })
-        .catch(() => {});
-    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') updateNetwork();
+    };
 
-    if (nav.connection?.effectiveType) {
-      const et = nav.connection.effectiveType;
-      setNetworkLabel(et === '4g' ? '5G' : et.toUpperCase());
-    }
+    updateNetwork();
+    conn?.addEventListener?.('change', updateNetwork);
+    window.addEventListener('online', updateNetwork);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      batteryRef?.removeEventListener?.('levelchange', handleBatteryChange);
-      batteryRef?.removeEventListener?.('chargingchange', handleBatteryChange);
+      conn?.removeEventListener?.('change', updateNetwork);
+      window.removeEventListener('online', updateNetwork);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
+
+  const visibleNotifIcons = statusNotifIcons.slice(0, 4);
+  const shouldShowOverflowDot = showNotifMoreDot || statusNotifIcons.length > 4;
 
   const statusBarBg = isDarkTheme ? 'bg-white text-[#1c1e21]' : 'bg-transparent text-[#1c1e21]';
 
@@ -359,33 +557,23 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
           <div
             className={`shrink-0 h-[2.0625rem] px-[1.125rem] flex items-center justify-between text-[0.75rem] font-semibold select-none ${statusBarBg}`}
           >
-            {/* Left: Clock + Notification App Icons */}
-            <div className="flex items-center gap-[0.3125rem] leading-none">
-              <span className="tabular-nums tracking-tight leading-none mr-[0.125rem] text-[0.75rem] font-semibold">
+            {/* Left: 12-hour Clock + Distinct Notification App Icons */}
+            <div className="flex items-center gap-[0.3125rem] leading-none min-w-0">
+              <span className="tabular-nums tracking-tight leading-none mr-[0.125rem] text-[0.75rem] font-semibold shrink-0">
                 {timeStr}
               </span>
 
-              {/* Facebook */}
-              <svg viewBox="0 0 24 24" fill="#1c1e21" aria-hidden="true" className="w-[0.75rem] h-[0.75rem] shrink-0">
-                <path d="M12 2C6.477 2 2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.879V14.89h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.989C18.343 21.129 22 16.99 22 12c0-5.523-4.477-10-10-10z" />
-              </svg>
+              {visibleNotifIcons.map((iconId) => (
+                <StatusNotifGlyph
+                  key={iconId}
+                  id={iconId}
+                  className="w-[0.78125rem] h-[0.78125rem] shrink-0 text-[#1c1e21]/90"
+                />
+              ))}
 
-              {/* Instagram */}
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-[0.71875rem] h-[0.71875rem] shrink-0 text-[#1c1e21]/85">
-                <rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" strokeWidth="2.1" />
-                <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="2" />
-                <circle cx="17.3" cy="6.7" r="1.2" fill="currentColor" />
-              </svg>
-
-              {/* Instagram / Message notification icon */}
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-[0.71875rem] h-[0.71875rem] shrink-0 text-[#1c1e21]/80">
-                <rect x="3" y="3" width="18" height="18" rx="4.5" stroke="currentColor" strokeWidth="1.9" />
-                <circle cx="12" cy="12" r="3.8" stroke="currentColor" strokeWidth="1.9" />
-                <circle cx="17.2" cy="6.8" r="1.15" fill="currentColor" />
-              </svg>
-
-              {/* Notification dot */}
-              <span className="w-[0.1875rem] h-[0.1875rem] rounded-full bg-[#1c1e21]/65 shrink-0" aria-hidden="true" />
+              {shouldShowOverflowDot && (
+                <span className="w-[0.1875rem] h-[0.1875rem] rounded-full bg-[#1c1e21]/65 shrink-0" aria-hidden="true" />
+              )}
             </div>
 
             {/* Right: 5G + Dual Signal + Battery + Percentage */}

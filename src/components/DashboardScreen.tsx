@@ -46,7 +46,14 @@ import {
 } from '../utils/format';
 import { getCampaignMetricsForDate } from '../utils/dateMetrics';
 import { AdCreativeVisual } from './AdCreativeVisual';
-import { StatusBatteryIcon, type BatteryIconStyle } from './AndroidShell';
+import {
+  ALL_STATUS_NOTIF_ICONS,
+  StatusBatteryIcon,
+  StatusNotifGlyph,
+  type BatteryIconStyle,
+  type DeviceBatteryState,
+  type StatusNotifIconId,
+} from './AndroidShell';
 import { BottomSheet } from './BottomSheet';
 import { FloatingSwirlButton, MetaHomeIcon, OpportunityGaugeNavIcon } from './MetaIcons';
 
@@ -70,6 +77,13 @@ interface DashboardScreenProps {
   showAndroidSystemBars: boolean;
   batteryStyle: BatteryIconStyle;
   onChangeBatteryStyle: (style: BatteryIconStyle) => void;
+  liveBattery: DeviceBatteryState;
+  manualBattery: { pct: number; charging: boolean } | null;
+  onChangeManualBattery: (next: { pct: number; charging: boolean } | null) => void;
+  statusNotifIcons: StatusNotifIconId[];
+  onChangeStatusNotifIcons: (icons: StatusNotifIconId[]) => void;
+  showNotifMoreDot: boolean;
+  onChangeShowNotifMoreDot: (show: boolean) => void;
   bottomNavStyle: BottomNavStyle;
   onChangeBottomNavStyle: (style: BottomNavStyle) => void;
   cloudUser: { uid: string; email: string; displayName: string } | null;
@@ -116,6 +130,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   showAndroidSystemBars,
   batteryStyle,
   onChangeBatteryStyle,
+  liveBattery,
+  manualBattery,
+  onChangeManualBattery,
+  statusNotifIcons,
+  onChangeStatusNotifIcons,
+  showNotifMoreDot,
+  onChangeShowNotifMoreDot,
   bottomNavStyle,
   onChangeBottomNavStyle,
   cloudUser,
@@ -896,49 +917,199 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </div>
 
           {/* Battery Icon Style Picker */}
+          {(() => {
+            const effectiveBatteryPct =
+              liveBattery.supported && manualBattery === null
+                ? liveBattery.pct
+                : (manualBattery?.pct ?? liveBattery.pct);
+            const effectiveBatteryCharging =
+              liveBattery.supported && manualBattery === null
+                ? liveBattery.charging
+                : (manualBattery?.charging ?? liveBattery.charging);
+            const showManualControls =
+              manualBattery !== null || (liveBattery.checked && !liveBattery.supported);
+
+            return (
+              <div className="bg-white rounded-[12px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.06)] border border-[#e4e6eb] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[15px] font-semibold text-[#1c1e21]">Battery icon</h3>
+                  <span className="text-[12.5px] text-[#65676b]">Status bar</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      { id: 'classic', label: 'Classic' },
+                      { id: 'vertical', label: 'Samsung' },
+                      { id: 'ios_pill', label: 'Pill' },
+                      { id: 'miui_inside', label: 'Inside %' },
+                    ] as { id: BatteryIconStyle; label: string }[]
+                  ).map((opt) => {
+                    const selected = batteryStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-label={`${opt.label} battery icon`}
+                        aria-pressed={selected}
+                        onClick={() => onChangeBatteryStyle(opt.id)}
+                        className={`h-[3.5rem] px-3 rounded-[10px] border flex flex-col items-center justify-center gap-1 transition-colors ${
+                          selected
+                            ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#1c1e21]'
+                            : 'border-[#d8dce2] bg-white text-[#1c1e21] hover:bg-[#f7f8fa]'
+                        }`}
+                      >
+                        <StatusBatteryIcon
+                          pct={effectiveBatteryPct}
+                          charging={effectiveBatteryCharging}
+                          styleVariant={opt.id}
+                          size="preview"
+                        />
+                        <span
+                          className={`text-[11px] font-medium leading-none ${
+                            selected ? 'text-[#0064e0]' : 'text-[#65676b]'
+                          }`}
+                        >
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2.5 border-t border-[#eceef2] space-y-2">
+                  {liveBattery.supported && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] text-[#4b4f56] tabular-nums">
+                        Device battery: <strong className="font-semibold text-[#1c1e21]">{liveBattery.pct}%</strong>
+                        {liveBattery.charging ? ' · Charging' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (manualBattery === null) {
+                            onChangeManualBattery({
+                              pct: liveBattery.pct,
+                              charging: liveBattery.charging,
+                            });
+                          } else {
+                            onChangeManualBattery(null);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-[6px] border border-[#d8dce2] bg-[#f7f8fa] text-[12px] font-medium text-[#1c1e21] active:bg-[#ebedf0]"
+                      >
+                        {manualBattery === null ? 'Custom' : 'Use Auto'}
+                      </button>
+                    </div>
+                  )}
+
+                  {showManualControls && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="range"
+                          min={1}
+                          max={100}
+                          value={effectiveBatteryPct}
+                          aria-label="Battery percentage"
+                          onChange={(e) =>
+                            onChangeManualBattery({
+                              pct: Number(e.target.value),
+                              charging: effectiveBatteryCharging,
+                            })
+                          }
+                          className="flex-1 accent-[#1877f2] h-1.5 cursor-pointer"
+                        />
+                        <span className="w-10 text-right text-[13px] font-semibold text-[#1c1e21] tabular-nums">
+                          {effectiveBatteryPct}%
+                        </span>
+                        <label className="flex items-center gap-1.5 text-[12px] font-medium text-[#4b4f56] select-none cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={effectiveBatteryCharging}
+                            onChange={(e) =>
+                              onChangeManualBattery({
+                                pct: effectiveBatteryPct,
+                                charging: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#1877f2] rounded"
+                          />
+                          <span>Charging</span>
+                        </label>
+                      </div>
+                      {!liveBattery.supported && (
+                        <p className="text-[11.5px] text-[#65676b] leading-snug">
+                          Ye browser direct battery nahi deta — yahan se apni phone battery % match kar lein (Chrome me auto sync hota hai).
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!showAndroidSystemBars && (
+                  <p className="text-[11.5px] text-[#65676b]">
+                    Phone browser me upar wala status bar dekhne ke liye upar se Enter Full Screen Mode on karein.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Message / Notification Icons Picker */}
           <div className="bg-white rounded-[12px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.06)] border border-[#e4e6eb] space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[15px] font-semibold text-[#1c1e21]">Battery icon</h3>
+              <h3 className="text-[15px] font-semibold text-[#1c1e21]">Message icons</h3>
               <span className="text-[12.5px] text-[#65676b]">Status bar</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(
-                [
-                  { id: 'classic', label: 'Classic' },
-                  { id: 'vertical', label: 'Samsung' },
-                  { id: 'ios_pill', label: 'Pill' },
-                  { id: 'miui_inside', label: 'Inside %' },
-                ] as { id: BatteryIconStyle; label: string }[]
-              ).map((opt) => {
-                const selected = batteryStyle === opt.id;
+            <div className="grid grid-cols-4 gap-2">
+              {ALL_STATUS_NOTIF_ICONS.map((opt) => {
+                const active = statusNotifIcons.includes(opt.id);
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    aria-label={`${opt.label} battery icon`}
-                    aria-pressed={selected}
-                    onClick={() => onChangeBatteryStyle(opt.id)}
-                    className={`h-[3.5rem] px-3 rounded-[10px] border flex flex-col items-center justify-center gap-1 transition-colors ${
-                      selected
-                        ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#1c1e21]'
-                        : 'border-[#d8dce2] bg-white text-[#1c1e21] hover:bg-[#f7f8fa]'
+                    aria-label={`${opt.label} notification icon`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (active) {
+                        onChangeStatusNotifIcons(statusNotifIcons.filter((id) => id !== opt.id));
+                      } else {
+                        onChangeStatusNotifIcons([...statusNotifIcons, opt.id]);
+                      }
+                    }}
+                    className={`h-[3.375rem] px-1 rounded-[10px] border flex flex-col items-center justify-center gap-1 transition-colors ${
+                      active
+                        ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                        : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
                     }`}
                   >
-                    <StatusBatteryIcon pct={78} styleVariant={opt.id} size="preview" />
-                    <span
-                      className={`text-[11px] font-medium leading-none ${
-                        selected ? 'text-[#0064e0]' : 'text-[#65676b]'
-                      }`}
-                    >
+                    <StatusNotifGlyph id={opt.id} className="w-[16px] h-[16px] shrink-0" />
+                    <span className="text-[10.5px] font-medium leading-none truncate max-w-full">
                       {opt.label}
                     </span>
                   </button>
                 );
               })}
+              <button
+                type="button"
+                aria-label="More notifications dot"
+                aria-pressed={showNotifMoreDot}
+                onClick={() => onChangeShowNotifMoreDot(!showNotifMoreDot)}
+                className={`h-[3.375rem] px-1 rounded-[10px] border flex flex-col items-center justify-center gap-1 transition-colors ${
+                  showNotifMoreDot
+                    ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                    : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                }`}
+              >
+                <span className="h-[16px] flex items-center justify-center">
+                  <span className="w-[5px] h-[5px] rounded-full bg-current" />
+                </span>
+                <span className="text-[10.5px] font-medium leading-none">More •</span>
+              </button>
             </div>
-            {!showAndroidSystemBars && (
+            {statusNotifIcons.length > 4 && (
               <p className="text-[11.5px] text-[#65676b]">
-                Phone browser me upar wala status bar dekhne ke liye upar se Enter Full Screen Mode on karein.
+                Upar max 4 icons dikhte hain, baaki ke liye • dot aayega.
               </p>
             )}
           </div>
