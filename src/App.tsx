@@ -3,9 +3,14 @@ import { AdPreviewScreen } from './components/AdPreviewScreen';
 import {
   ALL_STATUS_NOTIF_ICONS,
   AndroidShell,
+  DEFAULT_SIM_NETWORK_PREFS,
   DEFAULT_STATUS_NOTIF_ICONS,
   useDeviceBattery,
+  useDeviceNetwork,
   type BatteryIconStyle,
+  type DataSpeedMode,
+  type NetworkMode,
+  type SimNetworkPrefs,
   type StatusNotifIconId,
 } from './components/AndroidShell';
 import { AuthScreen } from './components/AuthScreen';
@@ -25,8 +30,11 @@ const HIDE_BARS_STORAGE_KEY = 'meta_ads_hide_bars_v2';
 const BATTERY_STYLE_STORAGE_KEY = 'meta_ads_battery_style_v1';
 const BATTERY_MANUAL_STORAGE_KEY = 'meta_ads_battery_manual_v1';
 const STATUS_NOTIFS_STORAGE_KEY = 'meta_ads_status_notifs_v1';
+const SIM_NETWORK_STORAGE_KEY = 'meta_ads_sim_network_v1';
 const BOTTOM_NAV_STYLE_STORAGE_KEY = 'meta_ads_bottom_nav_style_by_acc_v1';
 const VALID_STATUS_NOTIF_IDS = new Set<string>(ALL_STATUS_NOTIF_ICONS.map((item) => item.id));
+const VALID_NETWORK_MODES = new Set<string>(['auto', '5G', '4G+', '4G', '3G', 'wifi']);
+const VALID_SPEED_MODES = new Set<string>(['off', 'traffic', 'link']);
 
 export default function App() {
   const store = useAdsStore();
@@ -143,6 +151,35 @@ export default function App() {
     return { icons: DEFAULT_STATUS_NOTIF_ICONS, showDot: true };
   });
 
+  const [simNetworkPrefs, setSimNetworkPrefs] = useState<SimNetworkPrefs>(() => {
+    try {
+      const raw = localStorage.getItem(SIM_NETWORK_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<keyof SimNetworkPrefs, unknown>>;
+        if (parsed && typeof parsed === 'object') {
+          return {
+            simCount: parsed.simCount === 1 ? 1 : 2,
+            simLabel: typeof parsed.simLabel === 'string' ? parsed.simLabel.slice(0, 10) : '',
+            networkMode:
+              typeof parsed.networkMode === 'string' && VALID_NETWORK_MODES.has(parsed.networkMode)
+                ? (parsed.networkMode as NetworkMode)
+                : 'auto',
+            showVoLTE: Boolean(parsed.showVoLTE),
+            speedMode:
+              typeof parsed.speedMode === 'string' && VALID_SPEED_MODES.has(parsed.speedMode)
+                ? (parsed.speedMode as DataSpeedMode)
+                : 'traffic',
+          };
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return DEFAULT_SIM_NETWORK_PREFS;
+  });
+
+  const liveNetwork = useDeviceNetwork(simNetworkPrefs.speedMode === 'traffic');
+
   useEffect(() => {
     try {
       localStorage.setItem(HIDE_BARS_STORAGE_KEY, String(hideSimulatedBars));
@@ -178,6 +215,14 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [statusNotifPrefs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIM_NETWORK_STORAGE_KEY, JSON.stringify(simNetworkPrefs));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [simNetworkPrefs]);
 
   useEffect(() => {
     try {
@@ -319,6 +364,9 @@ export default function App() {
       onChangeShowNotifMoreDot={(showDot) =>
         setStatusNotifPrefs((prev) => ({ ...prev, showDot }))
       }
+      liveNetwork={liveNetwork}
+      simNetworkPrefs={simNetworkPrefs}
+      onChangeSimNetworkPrefs={setSimNetworkPrefs}
       bottomNavStyle={bottomNavStyleByAccount[store.currentAccount.id] || 'classic_3'}
       onChangeBottomNavStyle={(nextStyle) => {
         const accId = store.currentAccount.id;
@@ -577,6 +625,8 @@ export default function App() {
       }
       statusNotifIcons={statusNotifPrefs.icons}
       showNotifMoreDot={statusNotifPrefs.showDot}
+      liveNetwork={liveNetwork}
+      simNetworkPrefs={simNetworkPrefs}
       onPressRecents={() => setRecentsOpen((v) => !v)}
       onPressHome={goHome}
       onPressBack={goBack}

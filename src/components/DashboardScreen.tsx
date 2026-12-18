@@ -50,8 +50,15 @@ import {
   ALL_STATUS_NOTIF_ICONS,
   StatusBatteryIcon,
   StatusNotifGlyph,
+  StatusSignalBars,
+  formatSpeedParts,
   type BatteryIconStyle,
+  type DataSpeedMode,
   type DeviceBatteryState,
+  type DeviceNetworkState,
+  type NetworkMode,
+  type SimCount,
+  type SimNetworkPrefs,
   type StatusNotifIconId,
 } from './AndroidShell';
 import { BottomSheet } from './BottomSheet';
@@ -84,6 +91,9 @@ interface DashboardScreenProps {
   onChangeStatusNotifIcons: (icons: StatusNotifIconId[]) => void;
   showNotifMoreDot: boolean;
   onChangeShowNotifMoreDot: (show: boolean) => void;
+  liveNetwork: DeviceNetworkState;
+  simNetworkPrefs: SimNetworkPrefs;
+  onChangeSimNetworkPrefs: (next: SimNetworkPrefs) => void;
   bottomNavStyle: BottomNavStyle;
   onChangeBottomNavStyle: (style: BottomNavStyle) => void;
   cloudUser: { uid: string; email: string; displayName: string } | null;
@@ -137,6 +147,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onChangeStatusNotifIcons,
   showNotifMoreDot,
   onChangeShowNotifMoreDot,
+  liveNetwork,
+  simNetworkPrefs,
+  onChangeSimNetworkPrefs,
   bottomNavStyle,
   onChangeBottomNavStyle,
   cloudUser,
@@ -1051,6 +1064,206 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     Phone browser me upar wala status bar dekhne ke liye upar se Enter Full Screen Mode on karein.
                   </p>
                 )}
+              </div>
+            );
+          })()}
+
+          {/* SIM & Live Data Speed Card */}
+          {(() => {
+            const liveSpeedDisplay = formatSpeedParts(
+              simNetworkPrefs.speedMode === 'off' ? 'traffic' : simNetworkPrefs.speedMode,
+              liveNetwork
+            );
+            const detectedLabel = !liveNetwork.online
+              ? 'Offline'
+              : liveNetwork.connectionApiSupported
+                ? liveNetwork.isWifi
+                  ? 'Wi-Fi'
+                  : liveNetwork.networkLabel
+                : 'Online';
+
+            return (
+              <div className="bg-white rounded-[12px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.06)] border border-[#e4e6eb] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[15px] font-semibold text-[#1c1e21]">SIM &amp; Data speed</h3>
+                  <span className="text-[12.5px] text-[#65676b]">Status bar</span>
+                </div>
+
+                {/* Data Speed Mode */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px] text-[#4b4f56]">
+                    <span className="font-medium">Data speed</span>
+                    <span className="tabular-nums text-[#65676b]">
+                      {detectedLabel}
+                      {liveNetwork.online && liveSpeedDisplay
+                        ? ` · ${liveSpeedDisplay.value} ${liveSpeedDisplay.unit}`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'off', label: 'Off' },
+                        { id: 'traffic', label: 'Live KB/s' },
+                        { id: 'link', label: 'Link Mb/s' },
+                      ] as { id: DataSpeedMode; label: string }[]
+                    ).map((opt) => {
+                      const active = simNetworkPrefs.speedMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onChangeSimNetworkPrefs({ ...simNetworkPrefs, speedMode: opt.id })
+                          }
+                          className={`h-9 px-2 rounded-[8px] border text-[12.5px] font-medium transition-colors ${
+                            active
+                              ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                              : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* SIM Slots + VoLTE */}
+                <div className="grid grid-cols-3 gap-2">
+                  {([1, 2] as SimCount[]).map((count) => {
+                    const active = simNetworkPrefs.simCount === count;
+                    return (
+                      <button
+                        key={count}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          onChangeSimNetworkPrefs({ ...simNetworkPrefs, simCount: count })
+                        }
+                        className={`h-11 px-2 rounded-[8px] border flex flex-col items-center justify-center gap-1 transition-colors ${
+                          active
+                            ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                            : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                        }`}
+                      >
+                        <StatusSignalBars
+                          simCount={count}
+                          bars={liveNetwork.signalBars}
+                          offline={!liveNetwork.online}
+                          size="preview"
+                        />
+                        <span className="text-[11px] font-medium leading-none">{count} SIM</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    aria-pressed={simNetworkPrefs.showVoLTE}
+                    onClick={() =>
+                      onChangeSimNetworkPrefs({
+                        ...simNetworkPrefs,
+                        showVoLTE: !simNetworkPrefs.showVoLTE,
+                      })
+                    }
+                    className={`h-11 px-2 rounded-[8px] border flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                      simNetworkPrefs.showVoLTE
+                        ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                        : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                    }`}
+                  >
+                    <span className="text-[11px] font-extrabold leading-none tracking-tight">
+                      VoLTE
+                    </span>
+                    <span className="text-[10.5px] font-medium leading-none">
+                      {simNetworkPrefs.showVoLTE ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Network Type */}
+                <div className="space-y-1.5">
+                  <span className="text-[12px] font-medium text-[#4b4f56]">Network</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: '5G', label: '5G' },
+                        { id: '4G+', label: '4G+' },
+                        { id: '4G', label: '4G' },
+                        { id: '3G', label: '3G' },
+                        { id: 'wifi', label: 'Wi-Fi' },
+                      ] as { id: NetworkMode; label: string }[]
+                    ).map((opt) => {
+                      const active = simNetworkPrefs.networkMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onChangeSimNetworkPrefs({ ...simNetworkPrefs, networkMode: opt.id })
+                          }
+                          className={`h-8 px-2 rounded-[8px] border text-[12px] font-medium transition-colors ${
+                            active
+                              ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                              : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Optional SIM Carrier Name */}
+                <div className="space-y-1.5">
+                  <span className="text-[12px] font-medium text-[#4b4f56]">SIM name (optional)</span>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {(['', 'Jio', 'Airtel', 'Vi', 'BSNL'] as string[]).map((preset) => {
+                      const active = simNetworkPrefs.simLabel === preset;
+                      return (
+                        <button
+                          key={preset || 'off'}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onChangeSimNetworkPrefs({ ...simNetworkPrefs, simLabel: preset })
+                          }
+                          className={`h-8 px-1 rounded-[7px] border text-[11.5px] font-medium truncate transition-colors ${
+                            active
+                              ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                              : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                          }`}
+                        >
+                          {preset || 'Off'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={simNetworkPrefs.simLabel}
+                    onChange={(e) =>
+                      onChangeSimNetworkPrefs({
+                        ...simNetworkPrefs,
+                        simLabel: e.target.value.slice(0, 10),
+                      })
+                    }
+                    placeholder="Ya custom naam likhein (e.g. Jio 5G)"
+                    aria-label="Custom SIM name"
+                    className="w-full h-9 px-3 rounded-[8px] border border-[#d8dce2] bg-[#f7f8fa] text-[12.5px] text-[#1c1e21] placeholder:text-[#8a8d91] focus:outline-none focus:border-[#1877f2] focus:bg-white"
+                  />
+                </div>
+
+                <p className="text-[11.5px] text-[#65676b] leading-snug">
+                  {liveNetwork.connectionApiSupported
+                    ? 'Network, signal aur speed aapke phone ke live connection se chalti hai. Browser SIM card ka naam/count ya dusre apps ka data read nahi karta — wo yahan se set karein.'
+                    : 'Online/offline aur app ka live traffic auto chalta hai. Ye browser 4G/5G ya link speed direct nahi deta — upar se match karein (Chrome me auto sync hota hai).'}
+                </p>
               </div>
             );
           })()}

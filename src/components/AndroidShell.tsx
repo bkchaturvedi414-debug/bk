@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 export type BatteryIconStyle = 'classic' | 'vertical' | 'ios_pill' | 'miui_inside';
 
@@ -428,6 +428,346 @@ function formatDeviceTime12h(d: Date): string {
   return `${h}:${m}`;
 }
 
+export type SimCount = 1 | 2;
+export type NetworkMode = 'auto' | '5G' | '4G+' | '4G' | '3G' | 'wifi';
+export type DataSpeedMode = 'off' | 'traffic' | 'link';
+
+export interface SimNetworkPrefs {
+  simCount: SimCount;
+  simLabel: string;
+  networkMode: NetworkMode;
+  showVoLTE: boolean;
+  speedMode: DataSpeedMode;
+}
+
+export const DEFAULT_SIM_NETWORK_PREFS: SimNetworkPrefs = {
+  simCount: 2,
+  simLabel: '',
+  networkMode: 'auto',
+  showVoLTE: false,
+  speedMode: 'traffic',
+};
+
+export interface DeviceNetworkState {
+  online: boolean;
+  connectionApiSupported: boolean;
+  connectionType: string;
+  effectiveType: string;
+  networkLabel: string;
+  isWifi: boolean;
+  downlinkMbps: number | null;
+  rttMs: number | null;
+  signalBars: number;
+  trafficBytesPerSec: number;
+}
+
+interface NetworkInfoLike {
+  type?: string;
+  effectiveType?: string;
+  downlink?: number;
+  rtt?: number;
+  addEventListener?: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+function deriveNetworkSnapshot(
+  online: boolean,
+  conn: NetworkInfoLike | undefined,
+  trafficBytesPerSec: number
+): DeviceNetworkState {
+  const connectionApiSupported = Boolean(
+    conn &&
+      (typeof conn.effectiveType === 'string' ||
+        typeof conn.downlink === 'number' ||
+        typeof conn.type === 'string')
+  );
+
+  if (!online) {
+    return {
+      online: false,
+      connectionApiSupported,
+      connectionType: 'none',
+      effectiveType: 'none',
+      networkLabel: '',
+      isWifi: false,
+      downlinkMbps: 0,
+      rttMs: null,
+      signalBars: 0,
+      trafficBytesPerSec: 0,
+    };
+  }
+
+  const connectionType = typeof conn?.type === 'string' ? conn.type : 'unknown';
+  const effectiveType = typeof conn?.effectiveType === 'string' ? conn.effectiveType : '';
+  const downlinkMbps =
+    typeof conn?.downlink === 'number' && Number.isFinite(conn.downlink) ? conn.downlink : null;
+  const rttMs = typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? conn.rtt : null;
+  const isWifi = connectionType === 'wifi' || connectionType === 'ethernet';
+
+  let networkLabel = '4G';
+  if (effectiveType === 'slow-2g') {
+    networkLabel = 'E';
+  } else if (effectiveType === '2g') {
+    networkLabel = '2G';
+  } else if (effectiveType === '3g') {
+    networkLabel = '3G';
+  } else if (effectiveType === '4g') {
+    if (downlinkMbps !== null && downlinkMbps >= 10) {
+      networkLabel = '5G';
+    } else if (downlinkMbps !== null && downlinkMbps >= 5) {
+      networkLabel = '4G+';
+    } else {
+      networkLabel = '4G';
+    }
+  } else if (!connectionApiSupported) {
+    networkLabel = '4G';
+  }
+
+  let signalBars = 4;
+  if (connectionApiSupported) {
+    if (effectiveType === 'slow-2g' || (rttMs !== null && rttMs > 600)) {
+      signalBars = 1;
+    } else if (effectiveType === '2g' || (rttMs !== null && rttMs > 300)) {
+      signalBars = 2;
+    } else if (
+      effectiveType === '3g' ||
+      (rttMs !== null && rttMs > 120) ||
+      (downlinkMbps !== null && downlinkMbps < 2)
+    ) {
+      signalBars = 3;
+    } else {
+      signalBars = 4;
+    }
+  }
+
+  return {
+    online: true,
+    connectionApiSupported,
+    connectionType,
+    effectiveType,
+    networkLabel,
+    isWifi,
+    downlinkMbps,
+    rttMs,
+    signalBars,
+    trafficBytesPerSec,
+  };
+}
+
+export function useDeviceNetwork(trackTraffic: boolean): DeviceNetworkState {
+  const samplesRef = useRef<{ ts: number; bytes: number }[]>([]);
+  const [state, setState] = useState<DeviceNetworkState>(() => {
+    const nav = typeof navigator !== 'undefined'
+      ? (navigator as unknown as { onLine?: boolean; connection?: NetworkInfoLike })
+      : { onLine: true };
+    return deriveNetworkSnapshot(nav.onLine !== false, nav.connection, 0);
+  });
+
+  useEffect(() => {
+    const nav = navigator as unknown as { onLine?: boolean; connection?: NetworkInfoLike };
+    const conn = nav.connection;
+
+    const readTrafficRate = (): number => {
+      if (nav.onLine === false) {
+        samplesRef.current = [];
+        return 0;
+      }
+      const now = performance.now();
+      const windowMs = 1500;
+      samplesRef.current = samplesRef.current.filter((s) => now - s.ts <= windowMs);
+      let totalBytes = 0;
+      for (const s of samplesRef.current) {
+        totalBytes += s.bytes;
+      }
+      return Math.round((totalBytes * 1000) / windowMs);
+    };
+
+    const syncSnapshot = () => {
+      const rate = trackTraffic ? readTrafficRate() : 0;
+      setState(deriveNetworkSnapshot(nav.onLine !== false, conn, rate));
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncSnapshot();
+      }
+    };
+
+    syncSnapshot();
+    conn?.addEventListener?.('change', syncSnapshot);
+    window.addEventListener('online', syncSnapshot);
+    window.addEventListener('offline', syncSnapshot);
+    window.addEventListener('focus', syncSnapshot);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let observer: PerformanceObserver | null = null;
+    let tickTimer: number | null = null;
+
+    if (trackTraffic) {
+      try {
+        if (typeof PerformanceObserver === 'function') {
+          observer = new PerformanceObserver((list) => {
+            const now = performance.now();
+            for (const entry of list.getEntries()) {
+              const res = entry as PerformanceResourceTiming;
+              const bytes =
+                typeof res.transferSize === 'number' && res.transferSize > 0 ? res.transferSize : 0;
+              if (bytes > 0) {
+                const ts = res.responseEnd > 0 ? res.responseEnd : now;
+                if (now - ts <= 2000) {
+                  samplesRef.current.push({ ts, bytes });
+                }
+              }
+            }
+          });
+          observer.observe({ type: 'resource', buffered: true });
+        }
+      } catch {
+        // Ignore PerformanceObserver restriction
+      }
+
+      tickTimer = window.setInterval(() => {
+        if (document.visibilityState !== 'visible') return;
+        const rate = readTrafficRate();
+        setState((prev) =>
+          prev.trafficBytesPerSec === rate ? prev : { ...prev, trafficBytesPerSec: rate }
+        );
+      }, 1000);
+    } else {
+      samplesRef.current = [];
+    }
+
+    return () => {
+      conn?.removeEventListener?.('change', syncSnapshot);
+      window.removeEventListener('online', syncSnapshot);
+      window.removeEventListener('offline', syncSnapshot);
+      window.removeEventListener('focus', syncSnapshot);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      observer?.disconnect();
+      if (tickTimer !== null) window.clearInterval(tickTimer);
+    };
+  }, [trackTraffic]);
+
+  return state;
+}
+
+export function formatSpeedParts(
+  mode: DataSpeedMode,
+  network: DeviceNetworkState
+): { value: string; unit: string } | null {
+  if (mode === 'off') return null;
+
+  if (!network.online) {
+    return { value: '0.0', unit: mode === 'link' ? 'Kb/s' : 'KB/s' };
+  }
+
+  if (mode === 'link') {
+    const mbps = network.downlinkMbps;
+    if (mbps === null) {
+      return { value: '—', unit: 'Mb/s' };
+    }
+    if (mbps >= 1) {
+      return {
+        value: mbps < 10 ? mbps.toFixed(1) : String(Math.round(mbps)),
+        unit: 'Mb/s',
+      };
+    }
+    return { value: String(Math.max(0, Math.round(mbps * 1000))), unit: 'Kb/s' };
+  }
+
+  const bps = Math.max(0, network.trafficBytesPerSec);
+  if (bps < 1024 * 1024) {
+    const kb = bps / 1024;
+    return {
+      value: kb < 10 ? kb.toFixed(1) : String(Math.round(kb)),
+      unit: 'KB/s',
+    };
+  }
+  const mb = bps / (1024 * 1024);
+  return {
+    value: mb < 10 ? mb.toFixed(1) : String(Math.round(mb)),
+    unit: 'MB/s',
+  };
+}
+
+export const StatusSignalBars: React.FC<{
+  simCount: SimCount;
+  bars: number;
+  offline?: boolean;
+  size?: 'bar' | 'preview';
+}> = ({ simCount, bars, offline = false, size = 'bar' }) => {
+  const isPreview = size === 'preview';
+  const primaryBars = offline ? 0 : Math.max(1, Math.min(4, bars));
+  const secondaryBars = offline ? 0 : Math.max(1, Math.min(4, primaryBars - 1));
+  const svgClass = isPreview ? 'w-[16px] h-[13px] shrink-0' : 'w-[0.78125rem] h-[0.625rem] shrink-0';
+
+  const renderGroup = (active: number, key: string, dim = false) => (
+    <svg
+      key={key}
+      viewBox="0 0 14 11"
+      fill="currentColor"
+      aria-hidden="true"
+      className={svgClass}
+    >
+      <rect x="0.5" y="7.5" width="2" height="3" rx="0.4" opacity={active >= 1 ? (dim ? 0.72 : 1) : 0.25} />
+      <rect x="4" y="5.5" width="2" height="5" rx="0.4" opacity={active >= 2 ? (dim ? 0.72 : 1) : 0.25} />
+      <rect x="7.5" y="3" width="2" height="7.5" rx="0.4" opacity={active >= 3 ? (dim ? 0.72 : 1) : 0.25} />
+      <rect x="11" y="0.5" width="2" height="10" rx="0.4" opacity={active >= 4 ? (dim ? 0.72 : 1) : 0.25} />
+      {offline && key === 'sim1' && (
+        <path
+          d="M1 1.2 4.6 4.8M4.6 1.2 1 4.8"
+          stroke="currentColor"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  );
+
+  return (
+    <span
+      className={`inline-flex items-center shrink-0 ${isPreview ? 'gap-1' : 'gap-[0.1875rem]'}`}
+      aria-label={offline ? 'No network signal' : `Signal strength ${primaryBars} of 4`}
+    >
+      {renderGroup(primaryBars, 'sim1')}
+      {simCount === 2 && renderGroup(secondaryBars, 'sim2', true)}
+    </span>
+  );
+};
+
+const StatusWifiIcon: React.FC<{ bars: number; className?: string }> = ({
+  bars,
+  className = 'w-[0.78125rem] h-[0.65625rem] shrink-0',
+}) => {
+  const level = Math.max(1, Math.min(4, bars));
+  return (
+    <svg viewBox="0 0 16 12" fill="none" aria-label="Wi-Fi" className={className}>
+      <path
+        d="M1.2 4.1a10.2 10.2 0 0 1 13.6 0"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinecap="round"
+        strokeOpacity={level >= 4 ? 0.95 : 0.25}
+      />
+      <path
+        d="M3.7 6.8a6.6 6.6 0 0 1 8.6 0"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinecap="round"
+        strokeOpacity={level >= 3 ? 0.95 : 0.25}
+      />
+      <path
+        d="M6.1 9.2a3.1 3.1 0 0 1 3.8 0"
+        stroke="currentColor"
+        strokeWidth="1.55"
+        strokeLinecap="round"
+        strokeOpacity={level >= 2 ? 0.95 : 0.25}
+      />
+      <circle cx="8" cy="11" r="1.05" fill="currentColor" fillOpacity={0.95} />
+    </svg>
+  );
+};
+
 interface AndroidShellProps {
   children: React.ReactNode;
   isDarkTheme?: boolean;
@@ -438,16 +778,25 @@ interface AndroidShellProps {
   batteryCharging?: boolean;
   statusNotifIcons?: StatusNotifIconId[];
   showNotifMoreDot?: boolean;
+  liveNetwork?: DeviceNetworkState;
+  simNetworkPrefs?: SimNetworkPrefs;
   onPressRecents?: () => void;
   onPressHome?: () => void;
   onPressBack?: () => void;
 }
 
-interface NetworkInfoLike {
-  effectiveType?: string;
-  addEventListener?: (type: string, listener: () => void) => void;
-  removeEventListener?: (type: string, listener: () => void) => void;
-}
+const FALLBACK_NETWORK_STATE: DeviceNetworkState = {
+  online: true,
+  connectionApiSupported: false,
+  connectionType: 'unknown',
+  effectiveType: '',
+  networkLabel: '4G',
+  isWifi: false,
+  downlinkMbps: null,
+  rttMs: null,
+  signalBars: 4,
+  trafficBytesPerSec: 0,
+};
 
 export const AndroidShell: React.FC<AndroidShellProps> = ({
   children,
@@ -459,12 +808,13 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
   batteryCharging = false,
   statusNotifIcons = DEFAULT_STATUS_NOTIF_ICONS,
   showNotifMoreDot = true,
+  liveNetwork = FALLBACK_NETWORK_STATE,
+  simNetworkPrefs = DEFAULT_SIM_NETWORK_PREFS,
   onPressRecents,
   onPressHome,
   onPressBack,
 }) => {
   const [timeStr, setTimeStr] = useState(() => formatDeviceTime12h(new Date()));
-  const [networkLabel, setNetworkLabel] = useState<string>('5G');
 
   useEffect(() => {
     let alignTimer: number | null = null;
@@ -500,35 +850,24 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    const nav = navigator as unknown as { connection?: NetworkInfoLike };
-    const conn = nav.connection;
+  const cleanSimLabel = simNetworkPrefs.simLabel.trim().slice(0, 10);
+  const maxNotifIcons = cleanSimLabel ? 3 : 4;
+  const visibleNotifIcons = statusNotifIcons.slice(0, maxNotifIcons);
+  const shouldShowOverflowDot = showNotifMoreDot || statusNotifIcons.length > maxNotifIcons;
 
-    const updateNetwork = () => {
-      if (conn?.effectiveType) {
-        const et = conn.effectiveType;
-        setNetworkLabel(et === '4g' ? '5G' : et.toUpperCase());
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') updateNetwork();
-    };
-
-    updateNetwork();
-    conn?.addEventListener?.('change', updateNetwork);
-    window.addEventListener('online', updateNetwork);
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      conn?.removeEventListener?.('change', updateNetwork);
-      window.removeEventListener('online', updateNetwork);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
-
-  const visibleNotifIcons = statusNotifIcons.slice(0, 4);
-  const shouldShowOverflowDot = showNotifMoreDot || statusNotifIcons.length > 4;
+  const isOffline = !liveNetwork.online;
+  const showWifiIcon =
+    !isOffline &&
+    (simNetworkPrefs.networkMode === 'wifi' ||
+      (simNetworkPrefs.networkMode === 'auto' && liveNetwork.isWifi));
+  const resolvedNetworkLabel = isOffline
+    ? ''
+    : showWifiIcon
+      ? ''
+      : simNetworkPrefs.networkMode === 'auto'
+        ? liveNetwork.networkLabel
+        : simNetworkPrefs.networkMode;
+  const speedParts = formatSpeedParts(simNetworkPrefs.speedMode, liveNetwork);
 
   const statusBarBg = isDarkTheme ? 'bg-white text-[#1c1e21]' : 'bg-transparent text-[#1c1e21]';
 
@@ -555,19 +894,25 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
         {/* Android Status Bar */}
         {showTopStatusBar && (
           <div
-            className={`shrink-0 h-[2.0625rem] px-[1.125rem] flex items-center justify-between text-[0.75rem] font-semibold select-none ${statusBarBg}`}
+            className={`shrink-0 h-[2.0625rem] px-[0.9375rem] flex items-center justify-between gap-2 text-[0.75rem] font-semibold select-none overflow-hidden whitespace-nowrap ${statusBarBg}`}
           >
-            {/* Left: 12-hour Clock + Distinct Notification App Icons */}
-            <div className="flex items-center gap-[0.3125rem] leading-none min-w-0">
+            {/* Left: 12-hour Clock + Optional SIM Name + Distinct Notification App Icons */}
+            <div className="flex items-center gap-[0.25rem] leading-none min-w-0">
               <span className="tabular-nums tracking-tight leading-none mr-[0.125rem] text-[0.75rem] font-semibold shrink-0">
                 {timeStr}
               </span>
+
+              {cleanSimLabel && (
+                <span className="text-[0.65625rem] font-semibold tracking-tight leading-none text-[#1c1e21]/85 truncate max-w-[3.75rem] mr-[0.0625rem]">
+                  {cleanSimLabel}
+                </span>
+              )}
 
               {visibleNotifIcons.map((iconId) => (
                 <StatusNotifGlyph
                   key={iconId}
                   id={iconId}
-                  className="w-[0.78125rem] h-[0.78125rem] shrink-0 text-[#1c1e21]/90"
+                  className="w-[0.75rem] h-[0.75rem] shrink-0 text-[#1c1e21]/90"
                 />
               ))}
 
@@ -576,26 +921,50 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
               )}
             </div>
 
-            {/* Right: 5G + Dual Signal + Battery + Percentage */}
-            <div className="flex items-center gap-[0.3125rem] leading-none shrink-0">
-              <span className="text-[0.65625rem] font-semibold tracking-tight leading-none text-[#1c1e21]">
-                {networkLabel}
-              </span>
+            {/* Right: Live Data Speed + VoLTE + Wi-Fi/Network + SIM Signal + Battery */}
+            <div className="flex items-center gap-[0.25rem] leading-none shrink-0">
+              {speedParts && (
+                <span
+                  className="inline-flex flex-col items-end justify-center leading-none tabular-nums text-[#1c1e21] min-w-[1.5rem] shrink-0"
+                  aria-label={`Data speed ${speedParts.value} ${speedParts.unit}`}
+                >
+                  <span className="text-[0.53125rem] font-bold leading-[0.95] tracking-[-0.02em]">
+                    {speedParts.value}
+                  </span>
+                  <span className="text-[0.4375rem] font-semibold leading-[0.95] tracking-[-0.02em] opacity-85">
+                    {speedParts.unit}
+                  </span>
+                </span>
+              )}
 
-              {/* Primary Cellular Signal Bars */}
-              <svg viewBox="0 0 14 11" fill="currentColor" aria-label="Signal strength" className="w-[0.78125rem] h-[0.625rem] shrink-0">
-                <rect x="0.5" y="7.5" width="2" height="3" rx="0.4" />
-                <rect x="4" y="5.5" width="2" height="5" rx="0.4" />
-                <rect x="7.5" y="3" width="2" height="7.5" rx="0.4" />
-                <rect x="11" y="0.5" width="2" height="10" rx="0.4" opacity="0.35" />
-              </svg>
+              {simNetworkPrefs.showVoLTE && !isOffline && (
+                <span
+                  className="inline-flex flex-col items-center justify-center leading-none text-[#1c1e21] shrink-0"
+                  aria-label="VoLTE"
+                >
+                  <span className="text-[0.4375rem] font-extrabold leading-[0.92] tracking-[-0.02em]">
+                    Vo
+                  </span>
+                  <span className="text-[0.40625rem] font-extrabold leading-[0.92] tracking-[-0.02em]">
+                    LTE
+                  </span>
+                </span>
+              )}
 
-              {/* Secondary Signal Bars */}
-              <svg viewBox="0 0 11 11" fill="currentColor" aria-label="Mobile network" className="w-[0.59375rem] h-[0.625rem] shrink-0">
-                <rect x="0.5" y="7" width="2" height="3.5" rx="0.4" opacity="0.4" />
-                <rect x="4" y="4.5" width="2" height="6" rx="0.4" opacity="0.4" />
-                <rect x="7.5" y="2" width="2" height="8.5" rx="0.4" opacity="0.4" />
-              </svg>
+              {showWifiIcon && <StatusWifiIcon bars={liveNetwork.signalBars} />}
+
+              {resolvedNetworkLabel && (
+                <span className="text-[0.625rem] font-bold tracking-[-0.02em] leading-none text-[#1c1e21] shrink-0">
+                  {resolvedNetworkLabel}
+                </span>
+              )}
+
+              <StatusSignalBars
+                simCount={simNetworkPrefs.simCount}
+                bars={liveNetwork.signalBars}
+                offline={isOffline}
+                size="bar"
+              />
 
               {/* Battery Icon + Percentage */}
               <StatusBatteryIcon
