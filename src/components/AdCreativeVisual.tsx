@@ -17,6 +17,7 @@ interface AdCreativeVisualProps {
   isMuted?: boolean;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onVideoTimeUpdate?: (currentSec: number, durationSec: number) => void;
+  onVideoPlayStateChange?: (playing: boolean) => void;
   onVideoEnded?: () => void;
 }
 
@@ -27,6 +28,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   isMuted = false,
   videoRef,
   onVideoTimeUpdate,
+  onVideoPlayStateChange,
   onVideoEnded,
 }) => {
   const customSrc =
@@ -38,10 +40,6 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     size === 'avatar' && creative.customAvatarDataUrl
       ? creative.customAvatarDataUrl.startsWith('data:video')
       : creative.mediaType === 'Video' || Boolean(creative.customMediaDataUrl?.startsWith('data:video'));
-
-  const refRawUrl = creative.mediaRefId
-    ? `/api/media/${encodeURIComponent(creative.mediaRefId)}/raw`
-    : undefined;
 
   const cacheKey = creative.mediaRefId || (customSrc ? customSrc.slice(0, 128) : '');
 
@@ -148,10 +146,10 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     validSavedThumb ||
     capturedThumb ||
     (cacheKey ? getCachedThumbnail(cacheKey) : undefined) ||
-    (!isVideo ? customSrc || refRawUrl : undefined);
+    (!isVideo ? customSrc : undefined);
 
   const captureSource =
-    customSrc || (isVideo ? refRawUrl || creative.defaultVideoUrl : undefined);
+    customSrc || (isVideo ? creative.defaultVideoUrl : undefined);
 
   useEffect(() => {
     if (!isVideo || isStaticPortraitFallback || thumbSrc || !captureSource || !cacheKey) return;
@@ -167,16 +165,15 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     };
   }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey]);
 
-  const playableVideoSrc = isVideo
-    ? customSrc
-      ? getPlayableMediaUrl(customSrc)
-      : refRawUrl
-    : undefined;
+  const playableVideoSrc =
+    isVideo && customSrc ? getPlayableMediaUrl(customSrc, true) : undefined;
 
   const hasCustomCreative = Boolean(customSrc || thumbSrc || creative.mediaRefId);
 
   const tryCaptureFromVisibleVideo = (v: HTMLVideoElement) => {
-    if (thumbVideoCapturedRef.current || !cacheKey || thumbSrc) return;
+    if (thumbVideoCapturedRef.current || !cacheKey || thumbSrc || !v.videoWidth || !v.videoHeight) {
+      return;
+    }
     void captureFrameFromVideoElement(v, cacheKey).then((res) => {
       if (res?.dataUrl && !res.isBlack) {
         thumbVideoCapturedRef.current = true;
@@ -195,12 +192,33 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
               ref={assignVideoRef}
               src={playableVideoSrc}
               poster={thumbSrc}
-              preload="auto"
+              preload="metadata"
               className="w-full h-full object-cover"
               playsInline
               muted={isMuted}
-              onPlay={() => setHasPlayedOnce(true)}
-              onError={() => setMediaLoadError(true)}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (Number.isFinite(v.duration) && v.duration > 0) {
+                  onVideoTimeUpdate?.(v.currentTime, v.duration);
+                }
+              }}
+              onLoadedData={(e) => {
+                tryCaptureFromVisibleVideo(e.currentTarget);
+              }}
+              onSeeked={(e) => {
+                tryCaptureFromVisibleVideo(e.currentTarget);
+              }}
+              onPlay={() => {
+                setHasPlayedOnce(true);
+                onVideoPlayStateChange?.(true);
+              }}
+              onPause={() => {
+                onVideoPlayStateChange?.(false);
+              }}
+              onError={() => {
+                setMediaLoadError(true);
+                onVideoPlayStateChange?.(false);
+              }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
                 onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
@@ -208,7 +226,10 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
                   tryCaptureFromVisibleVideo(v);
                 }
               }}
-              onEnded={onVideoEnded}
+              onEnded={() => {
+                onVideoPlayStateChange?.(false);
+                onVideoEnded?.();
+              }}
             />
             {!hasPlayedOnce && thumbSrc && !thumbLoadError && (
               <img
@@ -232,6 +253,11 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
             className="w-full h-full object-cover"
           />
         );
+      }
+      // Keep a clean dark frame while the uploaded video hydrates from local/cloud storage
+      // instead of flashing the blue text placeholder.
+      if (creative.mediaRefId) {
+        return <div className="w-full h-full bg-[#18191a]" />;
       }
     }
 
@@ -259,10 +285,10 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
       );
     }
 
-    if (!isVideo && (customSrc || thumbSrc || refRawUrl) && !mediaLoadError) {
+    if (!isVideo && (customSrc || thumbSrc) && !mediaLoadError) {
       return (
         <img
-          src={customSrc || thumbSrc || refRawUrl}
+          src={customSrc || thumbSrc}
           alt={creative.adName}
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover"
@@ -289,12 +315,19 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
           playsInline
           muted={isMuted}
           preload="metadata"
-          onPlay={() => setHasPlayedOnce(true)}
+          onPlay={() => {
+            setHasPlayedOnce(true);
+            onVideoPlayStateChange?.(true);
+          }}
+          onPause={() => onVideoPlayStateChange?.(false)}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
             onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
           }}
-          onEnded={onVideoEnded}
+          onEnded={() => {
+            onVideoPlayStateChange?.(false);
+            onVideoEnded?.();
+          }}
         />
         {!hasPlayedOnce && (
           <img

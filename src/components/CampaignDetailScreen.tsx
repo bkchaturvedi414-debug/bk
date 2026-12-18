@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   ChevronDown,
@@ -21,7 +21,21 @@ import {
   getDateRangeOptions,
 } from '../utils/format';
 import { getCampaignMetricsForDate, upsertDayMetricInMetricsMap } from '../utils/dateMetrics';
-import { captureThumbnailAndDuration } from '../utils/mediaThumbnail';
+import {
+  markMediaDataUrlSavedInIDB,
+  MAX_CLOUD_MEDIA_FILE_BYTES,
+  MAX_LOCAL_MEDIA_FILE_BYTES,
+  saveRawBlobToIDB,
+} from '../utils/durableStorage';
+import {
+  blobToDataUrl,
+  captureThumbnailAndDuration,
+  detectFileMediaKind,
+  isFirefoxAndroidBrowser,
+  normalizeMediaDataUrl,
+  registerPlayableMediaUrl,
+  registerTrackedObjectUrl,
+} from '../utils/mediaThumbnail';
 import { AdCreativeVisual } from './AdCreativeVisual';
 import { BottomSheet } from './BottomSheet';
 import {
@@ -48,7 +62,14 @@ interface CampaignDetailScreenProps {
   onUpdateCampaign: (campaignId: string, updater: (prev: Campaign) => Campaign) => void;
   onOpenEditAdCreative: (campaignId: string) => void;
   onOpenAdPreview: (campaignId: string) => void;
-  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<void>;
+  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<boolean>;
+  onUploadMedia?: (
+    mediaId: string,
+    dataUrl: string,
+    onProgress?: (pct: number) => void,
+    options?: { isFresh?: boolean }
+  ) => Promise<{ ok: true; localOnly?: boolean } | { ok: false; error: string }>;
+  cloudUserUid?: string | null;
 }
 
 export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
@@ -64,10 +85,11 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
   onOpenEditAdCreative,
   onOpenAdPreview,
   onEnsureMediaLoaded,
+  onUploadMedia,
+  cloudUserUid = null,
 }) => {
   useEffect(() => {
     if (
-      campaign.creative.mediaType === 'Video' &&
       !campaign.creative.customMediaDataUrl &&
       campaign.creative.mediaRefId &&
       onEnsureMediaLoaded
@@ -75,10 +97,10 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
       void onEnsureMediaLoaded(campaign);
     }
   }, [
-    campaign,
+    campaign.id,
     campaign.creative.customMediaDataUrl,
     campaign.creative.mediaRefId,
-    campaign.creative.mediaType,
+    cloudUserUid,
     onEnsureMediaLoaded,
   ]);
   const [localDateFilter, setLocalDateFilter] = useState<DateFilterKey>(initialDateFilter);
@@ -101,6 +123,15 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
   const [placementsDraft, setPlacementsDraft] = useState(campaign.placements);
   const [mediaModalOpen, setMediaModalOpen] = useState(false);
   const [isUpdatingMedia, setIsUpdatingMedia] = useState(false);
+  const [mediaUploadPct, setMediaUploadPct] = useState(0);
+  const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const [mediaUploadNotice, setMediaUploadNotice] = useState<string | null>(null);
+  const [pendingRetryMedia, setPendingRetryMedia] = useState<{
+    mediaId: string;
+    dataUrl: string;
+  } | null>(null);
+  const mediaPickSeqRef = useRef(0);
+  const mediaBgUploadRef = useRef(false);
   const [metricsModalOpen, setMetricsModalOpen] = useState(false);
   const [modalDateKey, setModalDateKey] = useState<DateFilterKey>(initialDateFilter);
 
@@ -174,65 +205,187 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
     setBudgetModalOpen(false);
   };
 
-  const handleReplaceMediaFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const runReplaceCloudUpload = async (mediaId: string, dataUrl: string, isFresh: boolean) => {
+    if (!onUploadMedia) {
+      setMediaModalOpen(false);
+      return;
+    }
+    const uploadSeq = ++mediaPickSeqRef.current;
+    mediaBgUploadRef.current = false;
+    setMediaUploadError(null);
+    setPendingRetryMedia({ mediaId, dataUrl });
     setIsUpdatingMedia(true);
+    setMediaUploadPct((prev) => (isFresh ? 2 : Math.max(2, prev)));
 
-    const isVideoFile = file.type.startsWith('video/');
-    const objectUrl = isVideoFile ? URL.createObjectURL(file) : undefined;
+    const res = await onUploadMedia(
+      mediaId,
+      dataUrl,
+      (pct) => {
+        if (!mediaBgUploadRef.current && uploadSeq === mediaPickSeqRef.current) {
+          setMediaUploadPct(pct);
+        }
+      },
+      { isFresh }
+    ).catch((err) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : 'Cloud upload fail ho gaya.',
+    }));
 
-    const thumbPromise = objectUrl
-      ? captureThumbnailAndDuration(objectUrl)
-          .catch(() => ({ thumbnailDataUrl: undefined, durationSeconds: undefined }))
-          .finally(() => {
-            URL.revokeObjectURL(objectUrl);
-          })
-      : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
+    if (mediaBgUploadRef.current || uploadSeq !== mediaPickSeqRef.current) return;
+    setIsUpdatingMedia(false);
 
-    const readerPromise = new Promise<string | undefined>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        resolve(typeof reader.result === 'string' ? reader.result : undefined);
-      };
-      reader.onerror = () => resolve(undefined);
-      reader.readAsDataURL(file);
-    });
+    if (res.ok) {
+      setPendingRetryMedia(null);
+      setMediaUploadPct(0);
+      setMediaModalOpen(false);
+    } else {
+      setMediaUploadError(res.error);
+    }
+  };
 
-    void Promise.all([readerPromise, thumbPromise]).then(async ([dataUrl, captured]) => {
+  const handleReplaceMediaFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    const pickSeq = ++mediaPickSeqRef.current;
+    mediaBgUploadRef.current = false;
+    setMediaUploadError(null);
+    setMediaUploadNotice(null);
+    setPendingRetryMedia(null);
+    setIsUpdatingMedia(true);
+    setMediaUploadPct(0);
+
+    void (async () => {
       try {
-        if (dataUrl) {
-          let thumbUrl = captured.thumbnailDataUrl;
-          let durSec = captured.durationSeconds;
-          if (!thumbUrl) {
-            const fallback = await captureThumbnailAndDuration(dataUrl).catch(() => ({
-              thumbnailDataUrl: undefined,
-              durationSeconds: undefined,
-            }));
-            thumbUrl = fallback.thumbnailDataUrl;
-            durSec = durSec || fallback.durationSeconds;
+        const kind = await detectFileMediaKind(file);
+        if (pickSeq !== mediaPickSeqRef.current) return;
+
+        if (kind === 'unknown') {
+          setMediaUploadError('Please select a valid photo (JPG, PNG, WebP) or video (MP4, MOV, WebM).');
+          setIsUpdatingMedia(false);
+          return;
+        }
+
+        const isVideoFile = kind === 'video';
+        const isImg = kind === 'image';
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+
+        if (file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
+          setMediaUploadError(
+            `Ye file ${sizeMb} MB ki hai. 60 MB se chhoti file chunein (sabhi phones me sync ke liye 22 MB se chhoti).`
+          );
+          setIsUpdatingMedia(false);
+          return;
+        }
+
+        const nextRefId = `media-${Date.now()}`;
+        const normalizedBlob: Blob =
+          file.type && file.type !== 'application/octet-stream'
+            ? file
+            : new Blob([file], { type: isVideoFile ? 'video/mp4' : 'image/jpeg' });
+        const previewUrl = registerTrackedObjectUrl(URL.createObjectURL(normalizedBlob));
+        const safeName = file.name || (isVideoFile ? 'video.mp4' : 'photo.jpg');
+
+        const saveBlobPromise = saveRawBlobToIDB(nextRefId, normalizedBlob);
+        const thumbPromise =
+          !isVideoFile || !isFirefoxAndroidBrowser()
+            ? captureThumbnailAndDuration(previewUrl, nextRefId, isImg).catch(() => ({
+                thumbnailDataUrl: undefined,
+                durationSeconds: undefined,
+              }))
+            : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
+
+        if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
+          const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);
+          if (pickSeq !== mediaPickSeqRef.current) return;
+          if (!savedOk) {
+            setMediaUploadError('Phone ki storage full lag rahi hai — video save nahi ho paya.');
+            setIsUpdatingMedia(false);
+            return;
           }
-          const isImg = dataUrl.startsWith('data:image');
-          const nextRefId = `media-${Date.now()}`;
           onUpdateCampaign(campaign.id, (prev) => ({
             ...prev,
             creative: {
               ...prev.creative,
-              customMediaDataUrl: dataUrl,
-              customThumbnailDataUrl: thumbUrl,
-              durationSeconds: durSec || prev.creative.durationSeconds,
-              mediaFilename: file.name,
+              customMediaDataUrl: previewUrl,
+              customThumbnailDataUrl: captured.thumbnailDataUrl,
+              durationSeconds: captured.durationSeconds || prev.creative.durationSeconds,
+              mediaFilename: safeName,
               mediaRefId: nextRefId,
               mediaType: isImg ? 'Image' : 'Video',
               creativeVariant: 'studio_blue',
             },
           }));
+          setIsUpdatingMedia(false);
+          setMediaUploadNotice(
+            `Video is phone par save ho gaya (${sizeMb} MB). Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
+          );
+          return;
+        }
+
+        const dataUrlPromise = blobToDataUrl(normalizedBlob, 15000);
+        const [savedOk, rawDataUrl, captured] = await Promise.all([
+          saveBlobPromise,
+          dataUrlPromise,
+          thumbPromise,
+        ]);
+        if (pickSeq !== mediaPickSeqRef.current) return;
+
+        let storedValue = previewUrl;
+        if (rawDataUrl) {
+          const normalized = normalizeMediaDataUrl(rawDataUrl, isVideoFile);
+          registerPlayableMediaUrl(normalized, previewUrl);
+          if (savedOk) {
+            markMediaDataUrlSavedInIDB(nextRefId, normalized.length);
+          }
+          storedValue = normalized;
+        } else if (!savedOk) {
+          setMediaUploadError('Selected file read nahi ho payi. Kripya dobara try karein.');
+          setIsUpdatingMedia(false);
+          return;
+        }
+
+        // Update campaign immediately so the video is visible and saved on this phone right away
+        onUpdateCampaign(campaign.id, (prev) => ({
+          ...prev,
+          creative: {
+            ...prev.creative,
+            customMediaDataUrl: storedValue,
+            customThumbnailDataUrl: captured.thumbnailDataUrl,
+            durationSeconds: captured.durationSeconds || prev.creative.durationSeconds,
+            mediaFilename: safeName,
+            mediaRefId: nextRefId,
+            mediaType: isImg ? 'Image' : 'Video',
+            creativeVariant: 'studio_blue',
+          },
+        }));
+
+        if (storedValue.startsWith('data:') && cloudUserUid && onUploadMedia) {
+          await runReplaceCloudUpload(nextRefId, storedValue, true);
+          return;
+        }
+
+        setIsUpdatingMedia(false);
+        if (!storedValue.startsWith('data:')) {
+          setMediaUploadNotice(
+            'Video is phone par save ho gaya (low memory ki wajah se cloud sync abhi skip hua).'
+          );
+        } else {
+          setMediaModalOpen(false);
+        }
+      } catch {
+        if (pickSeq === mediaPickSeqRef.current) {
+          setMediaUploadError('Selected file read nahi ho payi. Kripya dobara try karein.');
+          setIsUpdatingMedia(false);
         }
       } finally {
-        setIsUpdatingMedia(false);
-        setMediaModalOpen(false);
+        try {
+          inputEl.value = '';
+        } catch {
+          // Ignore input reset error
+        }
       }
-    });
+    })();
   };
 
   return (
@@ -1245,7 +1398,16 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
       {/* Replace Video / Photo Sheet */}
       <BottomSheet
         open={mediaModalOpen}
-        onClose={() => setMediaModalOpen(false)}
+        onClose={() => {
+          if (isUpdatingMedia) {
+            mediaBgUploadRef.current = true;
+            setIsUpdatingMedia(false);
+          }
+          setMediaUploadError(null);
+          setMediaUploadNotice(null);
+          setPendingRetryMedia(null);
+          setMediaModalOpen(false);
+        }}
         title={campaign.creative.mediaType === 'Image' ? 'Ad photo' : 'Ad video'}
       >
         <div className="px-5 py-2 space-y-4">
@@ -1261,23 +1423,107 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
                     : 'ads-setup-copy.mp4')}
               </div>
               <div className="text-[12px] text-[#65676b] mt-0.5">
-                {campaign.creative.mediaType}
+                {campaign.creative.mediaType} · Up to 22 MB cloud sync
               </div>
             </div>
           </div>
 
-          <label className="w-full h-11 rounded-xl bg-[#1877f2] text-white font-medium text-[14px] flex items-center justify-center cursor-pointer">
-            <span>
-              {isUpdatingMedia ? 'Processing media...' : 'Replace video or photo'}
-            </span>
-            <input
-              type="file"
-              accept="image/*,video/*"
-              onChange={handleReplaceMediaFile}
-              disabled={isUpdatingMedia}
-              className="hidden"
-            />
-          </label>
+          {mediaUploadNotice && !mediaUploadError && (
+            <p className="text-[12px] font-medium text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-xl px-3 py-2">
+              {mediaUploadNotice}
+            </p>
+          )}
+
+          {mediaUploadError && (
+            <p className="text-[12px] font-medium text-[#b42318] bg-[#fef3f2] border border-[#fecdca] rounded-xl px-3 py-2">
+              {mediaUploadError}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {!isUpdatingMedia && pendingRetryMedia ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void runReplaceCloudUpload(
+                    pendingRetryMedia.mediaId,
+                    pendingRetryMedia.dataUrl,
+                    false
+                  );
+                }}
+                className="w-full h-11 rounded-xl bg-[#1877f2] text-white font-medium text-[14px]"
+              >
+                Retry cloud upload
+              </button>
+            ) : null}
+
+            <label
+              className={`relative w-full h-11 rounded-xl ${
+                !isUpdatingMedia && pendingRetryMedia
+                  ? 'border border-[#ccd0d5] bg-white text-[#1c1e21]'
+                  : 'bg-[#1877f2] text-white'
+              } font-medium text-[14px] flex items-center justify-center ${
+                isUpdatingMedia ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+              }`}
+            >
+              <span>
+                {isUpdatingMedia
+                  ? mediaUploadPct > 0
+                    ? `Uploading to cloud... ${mediaUploadPct}%`
+                    : 'Preparing media...'
+                  : pendingRetryMedia
+                    ? 'Choose another file'
+                    : 'Replace video or photo'}
+              </span>
+              <input
+                type="file"
+                accept="video/*,image/*,.mp4,.mov,.webm,.m4v,.3gp,.mkv,.jpg,.jpeg,.png,.webp"
+                onClick={(ev) => {
+                  ev.currentTarget.value = '';
+                }}
+                onChange={handleReplaceMediaFile}
+                disabled={isUpdatingMedia}
+                className="sr-only"
+              />
+            </label>
+
+            {isUpdatingMedia && mediaUploadPct > 0 && (
+              <>
+                <div className="w-full h-1.5 rounded-full bg-[#dce4f0] overflow-hidden">
+                  <div
+                    className="h-full bg-[#1877f2] transition-all duration-200"
+                    style={{ width: `${Math.max(4, mediaUploadPct)}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    mediaBgUploadRef.current = true;
+                    setIsUpdatingMedia(false);
+                    setMediaModalOpen(false);
+                  }}
+                  className="w-full h-9 rounded-lg border border-[#ccd0d5] bg-white text-[12.5px] font-medium text-[#4b4f56]"
+                >
+                  Sync in background
+                </button>
+              </>
+            )}
+
+            {!isUpdatingMedia && (pendingRetryMedia || mediaUploadNotice) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMediaUploadError(null);
+                  setMediaUploadNotice(null);
+                  setPendingRetryMedia(null);
+                  setMediaModalOpen(false);
+                }}
+                className="w-full h-9 rounded-lg border border-[#ccd0d5] bg-white text-[12.5px] font-medium text-[#4b4f56]"
+              >
+                Done (keep on this phone)
+              </button>
+            )}
+          </div>
         </div>
       </BottomSheet>
     </div>

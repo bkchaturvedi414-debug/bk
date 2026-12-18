@@ -10,6 +10,7 @@ import {
   Lightbulb,
   LogOut,
   Maximize2,
+  Menu,
   Minimize2,
   MoreVertical,
   Pause,
@@ -45,8 +46,11 @@ import {
 } from '../utils/format';
 import { getCampaignMetricsForDate } from '../utils/dateMetrics';
 import { AdCreativeVisual } from './AdCreativeVisual';
+import { StatusBatteryIcon, type BatteryIconStyle } from './AndroidShell';
 import { BottomSheet } from './BottomSheet';
-import { FloatingSwirlButton, MetaHomeIcon } from './MetaIcons';
+import { FloatingSwirlButton, MetaHomeIcon, OpportunityGaugeNavIcon } from './MetaIcons';
+
+export type BottomNavStyle = 'classic_3' | 'gauge_3' | 'classic_4_dot' | 'gauge_4';
 
 interface DashboardScreenProps {
   account: AdAccount;
@@ -63,6 +67,11 @@ interface DashboardScreenProps {
   activeTab: DashboardTab;
   isFullscreen: boolean;
   hideSimulatedBars: boolean;
+  showAndroidSystemBars: boolean;
+  batteryStyle: BatteryIconStyle;
+  onChangeBatteryStyle: (style: BatteryIconStyle) => void;
+  bottomNavStyle: BottomNavStyle;
+  onChangeBottomNavStyle: (style: BottomNavStyle) => void;
   cloudUser: { uid: string; email: string; displayName: string } | null;
   cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   cloudError: string | null;
@@ -104,6 +113,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   activeTab,
   isFullscreen,
   hideSimulatedBars,
+  showAndroidSystemBars,
+  batteryStyle,
+  onChangeBatteryStyle,
+  bottomNavStyle,
+  onChangeBottomNavStyle,
   cloudUser,
   cloudSyncStatus,
   cloudError,
@@ -686,7 +700,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           <FloatingSwirlButton
             onClick={() => setAnalyseSheetOpen(true)}
             ariaLabel="Analyse campaign results"
-            positionClass="right-[0.9375rem] bottom-[4.5rem]"
+            positionClass="right-[0.9375rem] bottom-[4.75rem]"
           />
         </>
       )}
@@ -812,6 +826,121 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 {hideSimulatedBars ? 'HIDDEN' : 'SHOWN'}
               </span>
             </button>
+          </div>
+
+          {/* Bottom Icons Picker (4 presets matching Account settings) */}
+          <div className="bg-white rounded-[12px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.06)] border border-[#e4e6eb] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[15px] font-semibold text-[#1c1e21]">Bottom icons</h3>
+              <span className="text-[12.5px] text-[#65676b]">This account</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { id: 'classic_3', label: 'Home, Bulb, Help' },
+                  { id: 'gauge_3', label: 'Home, Score, Help' },
+                  { id: 'classic_4_dot', label: 'Home, Bulb dot, Search, Menu' },
+                  { id: 'gauge_4', label: 'Home, Score, Search, Menu' },
+                ] as { id: BottomNavStyle; label: string }[]
+              ).map((opt) => {
+                const selected = bottomNavStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-label={opt.label}
+                    aria-pressed={selected}
+                    onClick={() => onChangeBottomNavStyle(opt.id)}
+                    className={`h-[3.25rem] px-2 rounded-[10px] border flex items-center justify-center transition-colors ${
+                      opt.id === 'classic_3' || opt.id === 'gauge_3' ? 'gap-3.5' : 'gap-2.5'
+                    } ${
+                      selected
+                        ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#0064e0]'
+                        : 'border-[#d8dce2] bg-white text-[#4b4f56] hover:bg-[#f7f8fa]'
+                    }`}
+                  >
+                    <MetaHomeIcon active className="w-[19px] h-[19px] shrink-0" />
+                    {opt.id === 'classic_3' && (
+                      <>
+                        <Lightbulb className="w-[19px] h-[19px] stroke-[1.8] shrink-0" />
+                        <HelpCircle className="w-[19px] h-[19px] stroke-[1.8] shrink-0" />
+                      </>
+                    )}
+                    {opt.id === 'gauge_3' && (
+                      <>
+                        <OpportunityGaugeNavIcon score={100} active={selected} className="w-[24px] h-[24px] shrink-0" />
+                        <HelpCircle className="w-[19px] h-[19px] stroke-[1.8] shrink-0" />
+                      </>
+                    )}
+                    {opt.id === 'classic_4_dot' && (
+                      <>
+                        <span className="relative inline-flex shrink-0">
+                          <Lightbulb className="w-[19px] h-[19px] stroke-[1.8]" />
+                          <span className="absolute -top-0.5 -right-0.5 w-[7px] h-[7px] rounded-full bg-[#e41e3f] ring-[1.5px] ring-white" />
+                        </span>
+                        <Search className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                        <Menu className="w-[19px] h-[19px] stroke-[1.9] shrink-0" />
+                      </>
+                    )}
+                    {opt.id === 'gauge_4' && (
+                      <>
+                        <OpportunityGaugeNavIcon score={100} active={selected} className="w-[24px] h-[24px] shrink-0" />
+                        <Search className="w-[18px] h-[18px] stroke-[1.9] shrink-0" />
+                        <Menu className="w-[19px] h-[19px] stroke-[1.9] shrink-0" />
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Battery Icon Style Picker */}
+          <div className="bg-white rounded-[12px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.06)] border border-[#e4e6eb] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[15px] font-semibold text-[#1c1e21]">Battery icon</h3>
+              <span className="text-[12.5px] text-[#65676b]">Status bar</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  { id: 'classic', label: 'Classic' },
+                  { id: 'vertical', label: 'Samsung' },
+                  { id: 'ios_pill', label: 'Pill' },
+                  { id: 'miui_inside', label: 'Inside %' },
+                ] as { id: BatteryIconStyle; label: string }[]
+              ).map((opt) => {
+                const selected = batteryStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-label={`${opt.label} battery icon`}
+                    aria-pressed={selected}
+                    onClick={() => onChangeBatteryStyle(opt.id)}
+                    className={`h-[3.5rem] px-3 rounded-[10px] border flex flex-col items-center justify-center gap-1 transition-colors ${
+                      selected
+                        ? 'border-[#1877f2] border-[1.5px] bg-[#edf5ff] text-[#1c1e21]'
+                        : 'border-[#d8dce2] bg-white text-[#1c1e21] hover:bg-[#f7f8fa]'
+                    }`}
+                  >
+                    <StatusBatteryIcon pct={78} styleVariant={opt.id} size="preview" />
+                    <span
+                      className={`text-[11px] font-medium leading-none ${
+                        selected ? 'text-[#0064e0]' : 'text-[#65676b]'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {!showAndroidSystemBars && (
+              <p className="text-[11.5px] text-[#65676b]">
+                Phone browser me upar wala status bar dekhne ke liye upar se Enter Full Screen Mode on karein.
+              </p>
+            )}
           </div>
 
           {/* Cloud Backup Card */}
@@ -942,22 +1071,37 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         </div>
       )}
 
-      {/* Bottom Tab Bar matching classic 3-icon Meta Ads Manager (Home, Opportunity, Help/Settings) */}
-      <nav className="shrink-0 h-[3.5rem] bg-white border-t border-[#efefef] grid grid-cols-3 items-center">
+      {/* Bottom Tab Bar (4 selectable Meta Ads Manager styles, slightly larger crisp icons) */}
+      <nav
+        className={`shrink-0 h-[3.75rem] bg-white border-t border-[#efefef] grid items-center ${
+          bottomNavStyle === 'classic_4_dot' || bottomNavStyle === 'gauge_4'
+            ? 'grid-cols-4'
+            : 'grid-cols-3'
+        }`}
+      >
         <button
           type="button"
-          onClick={() => onChangeTab('home')}
+          onClick={() => {
+            setSearchOpen(false);
+            setSearchQuery('');
+            onChangeTab('home');
+          }}
           aria-label="Campaigns home"
           className={`h-full flex items-center justify-center ${
-            activeTab === 'home' ? 'text-[#1c1e21]' : 'text-[#65676b]'
+            activeTab === 'home' && !searchOpen ? 'text-[#1c1e21]' : 'text-[#65676b]'
           }`}
         >
-          <MetaHomeIcon active={activeTab === 'home'} className="w-[1.25rem] h-[1.25rem]" />
+          <MetaHomeIcon
+            active={activeTab === 'home' && !searchOpen}
+            className="w-[1.5rem] h-[1.5rem]"
+          />
         </button>
+
         <button
           type="button"
           onClick={() => {
             setIsScrolled(false);
+            setSearchOpen(false);
             onChangeTab('opportunity');
           }}
           aria-label="Opportunity score"
@@ -965,20 +1109,68 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             activeTab === 'opportunity' ? 'text-[#1877f2]' : 'text-[#3c4043]'
           }`}
         >
-          <Lightbulb className="w-[1.3125rem] h-[1.3125rem] stroke-[1.7]" />
+          {bottomNavStyle === 'gauge_3' || bottomNavStyle === 'gauge_4' ? (
+            <OpportunityGaugeNavIcon
+              score={account.opportunityScore}
+              active={activeTab === 'opportunity'}
+              className="w-[1.9375rem] h-[1.9375rem]"
+            />
+          ) : (
+            <span className="relative inline-flex items-center justify-center">
+              <Lightbulb className="w-[1.5625rem] h-[1.5625rem] stroke-[1.8]" />
+              {bottomNavStyle === 'classic_4_dot' && (
+                <span className="absolute -top-[0.125rem] -right-[0.125rem] w-[0.5625rem] h-[0.5625rem] rounded-full bg-[#e41e3f] ring-[1.5px] ring-white" />
+              )}
+            </span>
+          )}
         </button>
+
+        {(bottomNavStyle === 'classic_4_dot' || bottomNavStyle === 'gauge_4') && (
+          <button
+            type="button"
+            onClick={() => {
+              const shouldOpen = activeTab !== 'home' || !searchOpen;
+              onChangeTab('home');
+              setSearchOpen(shouldOpen);
+              if (!shouldOpen) {
+                setSearchQuery('');
+              } else {
+                setTimeout(() => {
+                  searchInputRef.current?.focus();
+                  searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 70);
+              }
+            }}
+            aria-label="Search campaigns"
+            className={`h-full flex items-center justify-center ${
+              activeTab === 'home' && searchOpen ? 'text-[#1877f2]' : 'text-[#3c4043]'
+            }`}
+          >
+            <Search className="w-[1.5rem] h-[1.5rem] stroke-[1.9]" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => {
             setIsScrolled(false);
+            setSearchOpen(false);
             onChangeTab('settings');
           }}
-          aria-label="Help and settings"
+          aria-label={
+            bottomNavStyle === 'classic_4_dot' || bottomNavStyle === 'gauge_4'
+              ? 'Menu and settings'
+              : 'Help and settings'
+          }
           className={`h-full flex items-center justify-center ${
             activeTab === 'settings' ? 'text-[#1877f2]' : 'text-[#3c4043]'
           }`}
         >
-          <HelpCircle className="w-[1.3125rem] h-[1.3125rem] stroke-[1.7]" />
+          {bottomNavStyle === 'classic_4_dot' || bottomNavStyle === 'gauge_4' ? (
+            <Menu className="w-[1.5625rem] h-[1.5625rem] stroke-[1.9]" />
+          ) : (
+            <HelpCircle className="w-[1.5625rem] h-[1.5625rem] stroke-[1.8]" />
+          )}
         </button>
       </nav>
 

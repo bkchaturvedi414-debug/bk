@@ -292,23 +292,24 @@ export const OpportunityGaugeNavIcon: React.FC<{
   score: number;
   active?: boolean;
   className?: string;
-}> = ({ score, active = false, className = 'w-[24px] h-[24px]' }) => {
+}> = ({ score, active = false, className = 'w-[28px] h-[28px]' }) => {
   const clamped = Math.max(0, Math.min(100, Math.round(score)));
   return (
     <svg viewBox="0 0 28 28" fill="none" className={className} aria-hidden="true">
       <path
-        d="M8.1 21.8A8.5 8.5 0 1 1 19.9 21.8"
+        d="M7.4 21.8A9.2 9.2 0 1 1 20.6 21.8"
         stroke="currentColor"
-        strokeWidth={active ? '2.2' : '1.8'}
+        strokeWidth={active ? '2.2' : '1.9'}
         strokeLinecap="round"
       />
       <text
         x="14"
-        y="16.6"
+        y="17.1"
         textAnchor="middle"
         fill="currentColor"
-        fontSize="7.4"
+        fontSize={clamped >= 100 ? '8.1' : '8.8'}
         fontWeight="700"
+        letterSpacing="-0.3"
         fontFamily="inherit"
         style={{ fontVariantNumeric: 'tabular-nums' }}
       >

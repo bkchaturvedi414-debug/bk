@@ -10,12 +10,22 @@ import type {
 import { getDateRangeOptions } from '../utils/format';
 import { formatMoney } from '../utils/format';
 import { getLocalDateISO } from '../utils/dateMetrics';
-import { saveMediaBlobToServerAndIDB } from '../utils/durableStorage';
 import {
+  markMediaDataUrlSavedInIDB,
+  MAX_CLOUD_MEDIA_FILE_BYTES,
+  MAX_LOCAL_MEDIA_FILE_BYTES,
+  saveRawBlobToIDB,
+} from '../utils/durableStorage';
+import {
+  blobToDataUrl,
   captureFrameFromVideoElement,
   captureThumbnailAndDuration,
+  detectFileMediaKind,
   getPlayableMediaUrl,
   isFirefoxAndroidBrowser,
+  normalizeMediaDataUrl,
+  registerPlayableMediaUrl,
+  registerTrackedObjectUrl,
 } from '../utils/mediaThumbnail';
 import { BottomSheet } from './BottomSheet';
 
@@ -53,9 +63,17 @@ interface CampaignFormSheetProps {
     durationSeconds?: number;
     mediaFilename?: string;
     mediaRefId?: string;
+    mediaType?: 'Image' | 'Video';
   }) => void;
   onSaveEdit: (campaignId: string, updater: (prev: Campaign) => Campaign) => void;
-  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<void>;
+  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<boolean>;
+  onUploadMedia?: (
+    mediaId: string,
+    dataUrl: string,
+    onProgress?: (pct: number) => void,
+    options?: { isFresh?: boolean }
+  ) => Promise<{ ok: true; localOnly?: boolean } | { ok: false; error: string }>;
+  cloudUserUid?: string | null;
 }
 
 function toIsoDate(readable: string): string {
@@ -128,6 +146,8 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
   onCreate,
   onSaveEdit,
   onEnsureMediaLoaded,
+  onUploadMedia,
+  cloudUserUid = null,
 }) => {
   const [name, setName] = useState('');
   const [objective, setObjective] = useState('Engagement');
@@ -161,8 +181,22 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
   const [capturedDurationSec, setCapturedDurationSec] = useState<number | undefined>(undefined);
   const [mediaFilename, setMediaFilename] = useState<string | undefined>(undefined);
   const [mediaRefId, setMediaRefId] = useState<string | undefined>(undefined);
+  const [mediaKind, setMediaKind] = useState<'video' | 'image' | undefined>(undefined);
   const [isProcessingMedia, setIsProcessingMedia] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [pendingRetryUpload, setPendingRetryUpload] = useState<{
+    mediaId: string;
+    dataUrl: string;
+  } | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const submitAreaRef = useRef<HTMLDivElement | null>(null);
+  const filePickSeqRef = useRef(0);
+  const mediaFreshlyPickedRef = useRef(false);
+  const savedCampaignDoneRef = useRef(false);
+  const backgroundedUploadRef = useRef(false);
   const initialCampaignRef = useRef(initialCampaign);
   initialCampaignRef.current = initialCampaign;
   const onEnsureMediaLoadedRef = useRef(onEnsureMediaLoaded);
@@ -186,6 +220,14 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
     if (!open) return;
     const currentCampaign = initialCampaignRef.current;
     setIsProcessingMedia(false);
+    setIsUploadingMedia(false);
+    setUploadPct(0);
+    setMediaError(null);
+    setMediaNotice(null);
+    setPendingRetryUpload(null);
+    mediaFreshlyPickedRef.current = false;
+    savedCampaignDoneRef.current = false;
+    backgroundedUploadRef.current = false;
     if (mode === 'edit' && currentCampaign) {
       setName(currentCampaign.name);
       setObjective(currentCampaign.objective);
@@ -206,6 +248,7 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
       setCapturedDurationSec(currentCampaign.creative.durationSeconds);
       setMediaFilename(currentCampaign.creative.mediaFilename);
       setMediaRefId(currentCampaign.creative.mediaRefId);
+      setMediaKind(currentCampaign.creative.mediaType === 'Image' ? 'image' : 'video');
       if (
         !currentCampaign.creative.customMediaDataUrl &&
         currentCampaign.creative.mediaRefId &&
@@ -247,6 +290,7 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
       setCapturedDurationSec(undefined);
       setMediaFilename(undefined);
       setMediaRefId(undefined);
+      setMediaKind(undefined);
     }
   }, [open, mode, initialCampaign?.id, accountName, activeDateFilter]);
 
@@ -279,67 +323,176 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
   ]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
-    const nextMediaRefId = `media-${Date.now()}`;
-    setMediaFilename(file.name);
-    setMediaRefId(nextMediaRefId);
-    setCustomThumbnailDataUrl(undefined);
-    setCapturedDurationSec(undefined);
+    const pickSeq = ++filePickSeqRef.current;
+    setMediaError(null);
+    setMediaNotice(null);
+    setPendingRetryUpload(null);
     setIsProcessingMedia(true);
 
-    const isVideoFile = file.type.startsWith('video/');
-    const objectUrl =
-      isVideoFile && !isFirefoxAndroidBrowser() ? URL.createObjectURL(file) : undefined;
-
-    const thumbPromise = objectUrl
-      ? captureThumbnailAndDuration(objectUrl, nextMediaRefId).finally(() => {
-          URL.revokeObjectURL(objectUrl);
-        })
-      : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
-
-    const readerPromise = new Promise<string | undefined>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        resolve(typeof reader.result === 'string' ? reader.result : undefined);
-      };
-      reader.onerror = () => resolve(undefined);
-      reader.readAsDataURL(file);
-    });
-
-    void Promise.all([readerPromise, thumbPromise]).then(async ([dataUrl, captured]) => {
+    void (async () => {
       try {
-        if (dataUrl) {
-          const serverRes = await saveMediaBlobToServerAndIDB(nextMediaRefId, dataUrl);
-          const finalMediaUrl = serverRes?.optimizedDataUrl || dataUrl;
+        const kind = await detectFileMediaKind(file);
+        if (pickSeq !== filePickSeqRef.current) return;
+
+        if (kind === 'unknown') {
+          setMediaError('Please select a valid photo (JPG, PNG, WebP) or video (MP4, MOV, WebM).');
+          return;
+        }
+
+        const isVideoFile = kind === 'video';
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+
+        if (file.size > MAX_LOCAL_MEDIA_FILE_BYTES) {
+          setMediaError(
+            `Ye file ${sizeMb} MB ki hai. 60 MB se chhoti file chunein (sabhi phones me sync ke liye 22 MB se chhoti).`
+          );
+          return;
+        }
+
+        const nextMediaRefId = `media-${Date.now()}`;
+        const normalizedBlob: Blob =
+          file.type && file.type !== 'application/octet-stream'
+            ? file
+            : new Blob([file], { type: isVideoFile ? 'video/mp4' : 'image/jpeg' });
+        const previewUrl = registerTrackedObjectUrl(URL.createObjectURL(normalizedBlob));
+
+        setMediaFilename(file.name || (isVideoFile ? 'video.mp4' : 'photo.jpg'));
+        setMediaRefId(nextMediaRefId);
+        setMediaKind(kind);
+        setCustomThumbnailDataUrl(undefined);
+        setCapturedDurationSec(undefined);
+        setCustomMediaDataUrl(previewUrl);
+        mediaFreshlyPickedRef.current = true;
+
+        const saveBlobPromise = saveRawBlobToIDB(nextMediaRefId, normalizedBlob);
+        const thumbPromise =
+          !isVideoFile || !isFirefoxAndroidBrowser()
+            ? captureThumbnailAndDuration(previewUrl, nextMediaRefId, !isVideoFile).catch(() => ({
+                thumbnailDataUrl: undefined,
+                durationSeconds: undefined,
+              }))
+            : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
+
+        if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
+          const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);
+          if (pickSeq !== filePickSeqRef.current) return;
+          if (captured.durationSeconds) setCapturedDurationSec(captured.durationSeconds);
+          if (captured.thumbnailDataUrl) setCustomThumbnailDataUrl(captured.thumbnailDataUrl);
+          if (!savedOk) {
+            setMediaError('Phone ki storage full lag rahi hai — video save nahi ho paya.');
+            return;
+          }
+          setMediaNotice(
+            `Ye file ${sizeMb} MB ki hai — sirf is phone par save hogi. Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
+          );
+          return;
+        }
+
+        const dataUrlPromise = blobToDataUrl(normalizedBlob, 15000);
+        const [savedOk, rawDataUrl, captured] = await Promise.all([
+          saveBlobPromise,
+          dataUrlPromise,
+          thumbPromise,
+        ]);
+        if (pickSeq !== filePickSeqRef.current) return;
+
+        if (captured.durationSeconds) setCapturedDurationSec(captured.durationSeconds);
+        if (captured.thumbnailDataUrl) setCustomThumbnailDataUrl(captured.thumbnailDataUrl);
+
+        if (rawDataUrl) {
+          const finalMediaUrl = normalizeMediaDataUrl(rawDataUrl, isVideoFile);
+          registerPlayableMediaUrl(finalMediaUrl, previewUrl);
+          if (savedOk) {
+            markMediaDataUrlSavedInIDB(nextMediaRefId, finalMediaUrl.length);
+          }
           setCustomMediaDataUrl(finalMediaUrl);
-
-          const bestThumb = serverRes?.thumbnailDataUrl || captured.thumbnailDataUrl;
-          const bestDuration = serverRes?.durationSeconds || captured.durationSeconds;
-          if (bestDuration) {
-            setCapturedDurationSec(bestDuration);
-          }
-
-          if (bestThumb) {
-            setCustomThumbnailDataUrl(bestThumb);
-          } else if (!isFirefoxAndroidBrowser()) {
-            const fallbackCap = await captureThumbnailAndDuration(finalMediaUrl, nextMediaRefId);
-            if (fallbackCap.thumbnailDataUrl) {
-              setCustomThumbnailDataUrl(fallbackCap.thumbnailDataUrl);
-            }
-            if (fallbackCap.durationSeconds && !bestDuration) {
-              setCapturedDurationSec(fallbackCap.durationSeconds);
-            }
-          }
+        } else if (savedOk) {
+          setMediaNotice(
+            'Video is phone par save ho gaya (low memory ki wajah se cloud sync abhi skip hua).'
+          );
+        } else {
+          setMediaError('Selected file read nahi ho payi. Kripya dobara try karein.');
+        }
+      } catch {
+        if (pickSeq === filePickSeqRef.current) {
+          setMediaError('Selected file read nahi ho payi. Kripya dobara try karein.');
         }
       } finally {
-        setIsProcessingMedia(false);
+        if (pickSeq === filePickSeqRef.current) {
+          setIsProcessingMedia(false);
+        }
+        try {
+          inputEl.value = '';
+        } catch {
+          // Ignore input reset error
+        }
       }
-    });
+    })();
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const runCloudUpload = async (mediaId: string, dataUrl: string, isFresh: boolean) => {
+    if (!onUploadMedia) {
+      onClose();
+      return;
+    }
+    const uploadSeq = ++filePickSeqRef.current;
+    backgroundedUploadRef.current = false;
+    setMediaError(null);
+    setPendingRetryUpload({ mediaId, dataUrl });
+    setIsUploadingMedia(true);
+    setUploadPct((prev) => (isFresh ? 2 : Math.max(2, prev)));
+
+    const res = await onUploadMedia(
+      mediaId,
+      dataUrl,
+      (pct) => {
+        if (!backgroundedUploadRef.current && uploadSeq === filePickSeqRef.current) {
+          setUploadPct(pct);
+        }
+      },
+      { isFresh }
+    ).catch((err) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : 'Cloud upload fail ho gaya.',
+    }));
+
+    if (backgroundedUploadRef.current || uploadSeq !== filePickSeqRef.current) return;
+    setIsUploadingMedia(false);
+
+    if (res.ok) {
+      setPendingRetryUpload(null);
+      onClose();
+    } else {
+      setMediaError(res.error);
+      window.setTimeout(() => {
+        submitAreaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 50);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isProcessingMedia || isUploadingMedia) return;
+    setMediaError(null);
+
+    if (savedCampaignDoneRef.current && pendingRetryUpload) {
+      await runCloudUpload(pendingRetryUpload.mediaId, pendingRetryUpload.dataUrl, false);
+      return;
+    }
+
+    const finalMediaRefId = customMediaDataUrl
+      ? mediaRefId || initialCampaign?.creative.mediaRefId || `media-${Date.now()}`
+      : mediaRefId;
+
+    const resolvedMediaType: 'Image' | 'Video' | undefined = customMediaDataUrl
+      ? mediaKind === 'image' || customMediaDataUrl.startsWith('data:image')
+        ? 'Image'
+        : 'Video'
+      : undefined;
+
     const budget = Math.max(1, Number(dailyBudget) || 100);
     if (mode === 'create') {
       const parsedResults = Math.max(0, Number(resultsCount) || 0);
@@ -385,7 +538,8 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
         customThumbnailDataUrl,
         durationSeconds: capturedDurationSec,
         mediaFilename,
-        mediaRefId,
+        mediaRefId: finalMediaRefId,
+        mediaType: resolvedMediaType,
       });
     } else if (initialCampaign) {
       const readableStart = formatReadableDateFromISO(startDateISO);
@@ -418,28 +572,47 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
             mediaFilename: mediaFilename || prev.creative.mediaFilename,
             mediaRefId: mediaReplaced
               ? customMediaDataUrl
-                ? mediaRefId || `media-${Date.now()}`
+                ? finalMediaRefId || `media-${Date.now()}`
                 : undefined
               : prev.creative.mediaRefId,
-            mediaType: customMediaDataUrl?.startsWith('data:image')
-              ? 'Image'
-              : customMediaDataUrl
-                ? 'Video'
-                : prev.creative.mediaType,
+            mediaType: resolvedMediaType || prev.creative.mediaType,
             creativeVariant: customMediaDataUrl ? 'studio_blue' : prev.creative.creativeVariant,
           },
         };
       });
     }
+    savedCampaignDoneRef.current = true;
+
+    if (
+      customMediaDataUrl &&
+      customMediaDataUrl.startsWith('data:') &&
+      finalMediaRefId &&
+      cloudUserUid &&
+      onUploadMedia
+    ) {
+      const isFresh = mediaFreshlyPickedRef.current;
+      mediaFreshlyPickedRef.current = false;
+      await runCloudUpload(finalMediaRefId, customMediaDataUrl, isFresh);
+      return;
+    }
+
     onClose();
   };
 
-  const isUploadedVideo = customMediaDataUrl?.startsWith('data:video');
+  const isUploadedVideo = Boolean(
+    customMediaDataUrl &&
+      (mediaKind === 'video' || customMediaDataUrl.startsWith('data:video'))
+  );
 
   return (
     <BottomSheet
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (isUploadingMedia) {
+          backgroundedUploadRef.current = true;
+        }
+        onClose();
+      }}
       title={mode === 'create' ? 'Create & Run Ad' : 'Edit campaign & setup'}
     >
       <form onSubmit={handleSubmit} className="px-5 py-2 space-y-3.5">
@@ -639,14 +812,18 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
             Photo or Video creative
           </label>
           <div className="flex items-center gap-2">
-            <label className="flex-1 h-10 px-3 rounded-lg border border-dashed border-[#8a8d91] bg-[#f7f8fa] flex items-center justify-center gap-2 text-[13px] font-medium text-[#1c1e21] cursor-pointer">
+            <label className="relative flex-1 h-10 px-3 rounded-lg border border-dashed border-[#8a8d91] bg-[#f7f8fa] flex items-center justify-center gap-2 text-[13px] font-medium text-[#1c1e21] cursor-pointer">
               <Upload className="w-4 h-4 text-[#65676b]" />
               <span>{customMediaDataUrl ? 'Replace photo / video' : 'Upload photo or video'}</span>
               <input
                 type="file"
-                accept="image/*,video/*"
+                accept="video/*,image/*,.mp4,.mov,.webm,.m4v,.3gp,.mkv,.jpg,.jpeg,.png,.webp"
+                onClick={(ev) => {
+                  ev.currentTarget.value = '';
+                }}
                 onChange={handleFileChange}
-                className="hidden"
+                disabled={isUploadingMedia || Boolean(pendingRetryUpload)}
+                className="sr-only"
               />
             </label>
             {customMediaDataUrl && (
@@ -658,6 +835,11 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                   setCapturedDurationSec(undefined);
                   setMediaFilename(undefined);
                   setMediaRefId(undefined);
+                  setMediaKind(undefined);
+                  setMediaError(null);
+                  setMediaNotice(null);
+                  setPendingRetryUpload(null);
+                  mediaFreshlyPickedRef.current = false;
                 }}
                 className="h-10 px-3 rounded-lg border border-[#ccd0d5] text-[12px] font-semibold text-[#65676b]"
               >
@@ -665,12 +847,25 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
               </button>
             )}
           </div>
+          <p className="mt-1 text-[11px] text-[#65676b]">
+            Up to 22 MB syncs across all phones (22–60 MB saves on this phone only).
+          </p>
+          {mediaNotice && !mediaError && (
+            <p className="mt-1.5 text-[11.5px] font-medium text-[#92400e] bg-[#fffbeb] border border-[#fde68a] rounded-lg px-2.5 py-1.5">
+              {mediaNotice}
+            </p>
+          )}
+          {mediaError && (
+            <p className="mt-1.5 text-[11.5px] font-medium text-[#b42318] bg-[#fef3f2] border border-[#fecdca] rounded-lg px-2.5 py-1.5">
+              {mediaError}
+            </p>
+          )}
           {(customMediaDataUrl || customThumbnailDataUrl) && (
             <div className="mt-2 rounded-lg overflow-hidden border border-[#dce1e7] max-h-36 bg-black flex items-center justify-center">
               {isUploadedVideo && customMediaDataUrl ? (
                 <video
                   ref={previewVideoRef}
-                  src={getPlayableMediaUrl(customMediaDataUrl)}
+                  src={getPlayableMediaUrl(customMediaDataUrl, true)}
                   poster={customThumbnailDataUrl}
                   preload="metadata"
                   playsInline
@@ -681,17 +876,44 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                     if (!capturedDurationSec && Number.isFinite(v.duration) && v.duration > 0) {
                       setCapturedDurationSec(Math.max(1, Math.round(v.duration)));
                     }
-                    if (
-                      !customThumbnailDataUrl &&
-                      !isFirefoxAndroidBrowser() &&
-                      Number.isFinite(v.duration) &&
-                      v.duration > 0.35
-                    ) {
-                      try {
-                        v.currentTime = Math.min(0.6, v.duration * 0.2);
-                      } catch {
-                        // Ignore seek error
-                      }
+                    if (!customThumbnailDataUrl && v.videoWidth > 0 && v.videoHeight > 0) {
+                      void captureFrameFromVideoElement(v, mediaRefId).then((res) => {
+                        if (res?.dataUrl && !res.isBlack) {
+                          setCustomThumbnailDataUrl(res.dataUrl);
+                        } else if (
+                          !isFirefoxAndroidBrowser() &&
+                          Number.isFinite(v.duration) &&
+                          v.duration > 0.35
+                        ) {
+                          try {
+                            v.currentTime = Math.min(0.6, v.duration * 0.2);
+                          } catch {
+                            // Ignore seek error
+                          }
+                        }
+                      });
+                    }
+                  }}
+                  onCanPlay={(e) => {
+                    if (customThumbnailDataUrl) return;
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      void captureFrameFromVideoElement(v, mediaRefId).then((res) => {
+                        if (res?.dataUrl && !res.isBlack) {
+                          setCustomThumbnailDataUrl(res.dataUrl);
+                        }
+                      });
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    if (customThumbnailDataUrl) return;
+                    const v = e.currentTarget;
+                    if (v.currentTime > 0.1 && v.videoWidth > 0 && v.videoHeight > 0) {
+                      void captureFrameFromVideoElement(v, mediaRefId).then((res) => {
+                        if (res?.dataUrl && !res.isBlack) {
+                          setCustomThumbnailDataUrl(res.dataUrl);
+                        }
+                      });
                     }
                   }}
                   onSeeked={(e) => {
@@ -1038,17 +1260,60 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
           </div>
         )}
 
-        <button
-          type="submit"
-          disabled={isProcessingMedia}
-          className="w-full h-11 rounded-xl bg-[#1877f2] hover:bg-[#166fe5] disabled:opacity-60 text-white font-semibold text-[14px]"
-        >
-          {isProcessingMedia
-            ? 'Processing video...'
-            : mode === 'create'
-              ? 'Run & Publish campaign'
-              : 'Save changes'}
-        </button>
+        <div ref={submitAreaRef} className="space-y-2">
+          {mediaError && (
+            <p className="text-[12px] font-medium text-[#b42318] bg-[#fef3f2] border border-[#fecdca] rounded-lg px-3 py-2">
+              {mediaError}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={isProcessingMedia || isUploadingMedia}
+            className="w-full h-11 rounded-xl bg-[#1877f2] hover:bg-[#166fe5] disabled:opacity-65 text-white font-semibold text-[14px]"
+          >
+            {isUploadingMedia
+              ? `Uploading to cloud... ${uploadPct}%`
+              : isProcessingMedia
+                ? 'Preparing video...'
+                : savedCampaignDoneRef.current && pendingRetryUpload
+                  ? 'Retry cloud upload'
+                  : mode === 'create'
+                    ? 'Run & Publish campaign'
+                    : 'Save changes'}
+          </button>
+          {isUploadingMedia && (
+            <>
+              <div className="w-full h-1.5 rounded-full bg-[#dce4f0] overflow-hidden">
+                <div
+                  className="h-full bg-[#1877f2] transition-all duration-200"
+                  style={{ width: `${Math.max(4, uploadPct)}%` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  backgroundedUploadRef.current = true;
+                  onClose();
+                }}
+                className="w-full h-9 rounded-lg border border-[#ccd0d5] bg-white text-[12.5px] font-medium text-[#4b4f56]"
+              >
+                Sync in background
+              </button>
+            </>
+          )}
+          {!isUploadingMedia && savedCampaignDoneRef.current && pendingRetryUpload && (
+            <button
+              type="button"
+              onClick={() => {
+                setPendingRetryUpload(null);
+                onClose();
+              }}
+              className="w-full h-9 rounded-lg border border-[#ccd0d5] bg-white text-[12.5px] font-medium text-[#4b4f56]"
+            >
+              Done (keep on this phone)
+            </button>
+          )}
+        </div>
       </form>
     </BottomSheet>
   );

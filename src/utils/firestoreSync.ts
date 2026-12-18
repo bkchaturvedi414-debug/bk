@@ -733,13 +733,128 @@ export async function cloudAddFunds(
 const MEDIA_CHUNK_SIZE = 490000;
 const MAX_MEDIA_CHUNKS = 64;
 const uploadedCloudMediaKeys = new Set<string>();
+const knownExistingMediaIds = new Set<string>();
+const uploadedChunkIndicesByKey = new Map<string, Set<number>>();
 const inFlightMediaUploads = new Map<string, Promise<void>>();
+const uploadProgressListeners = new Map<string, Set<(pct: number) => void>>();
+const uploadLastProgress = new Map<string, number>();
 const inFlightMediaDownloads = new Map<string, Promise<string | null>>();
+
+export function clearCloudMediaCaches(): void {
+  uploadedCloudMediaKeys.clear();
+  knownExistingMediaIds.clear();
+  uploadedChunkIndicesByKey.clear();
+  uploadProgressListeners.clear();
+  uploadLastProgress.clear();
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  if (typeof window === 'undefined') return promise;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`${label} (timed out after ${Math.round(ms / 1000)}s).`));
+    }, ms);
+    promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function extractRawErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (raw.startsWith('{') && raw.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim().length > 0) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Not JSON
+    }
+  }
+  return raw;
+}
+
+function isAuthOrPermissionError(err: unknown): boolean {
+  const msg = extractRawErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('permission') ||
+    msg.includes('missing or insufficient') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('email_verified')
+  );
+}
+
+function isQuotaError(err: unknown): boolean {
+  const msg = extractRawErrorMessage(err).toLowerCase();
+  return (
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('quota_exceeded') ||
+    msg.includes('exceeded your')
+  );
+}
+
+export function formatCloudMediaError(err: unknown): string {
+  const raw = extractRawErrorMessage(err);
+  const msg = raw.toLowerCase();
+  if (isQuotaError(err)) {
+    return 'Aaj ki free cloud storage limit poori ho gayi hai. Video is phone par safe hai — kal dobara try karein ya Firebase plan upgrade karein.';
+  }
+  if (isAuthOrPermissionError(err)) {
+    return 'Google session verify nahi hua. Video is phone par safe hai — ek baar dobara Google se sign in karke Retry dabayein.';
+  }
+  if (msg.includes('22 mb') || msg.includes('exceeds the') || msg.includes('too large')) {
+    return 'Video 22 MB cloud sync limit se bada hai. Chhota video upload karein ya is phone par save rakhein.';
+  }
+  if (msg.includes('timed out') || msg.includes('deadline-exceeded') || msg.includes('timeout')) {
+    return 'Network slow hone ki wajah se upload ruk gaya. Video is phone par safe hai — Retry dabane par wahin se aage upload hoga.';
+  }
+  if (
+    msg.includes('unavailable') ||
+    msg.includes('offline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network')
+  ) {
+    return 'Internet connection kamzor ya band hai. Video is phone par safe hai — network aane par Retry dabayein.';
+  }
+  return 'Cloud upload fail ho gaya, par video is phone par safe hai. Retry dabayein.';
+}
+
+function notifyUploadProgress(dedupeKey: string, pct: number): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  uploadLastProgress.set(dedupeKey, clamped);
+  const listeners = uploadProgressListeners.get(dedupeKey);
+  if (!listeners) return;
+  for (const cb of listeners) {
+    try {
+      cb(clamped);
+    } catch {
+      // Ignore listener error
+    }
+  }
+}
 
 export async function cloudSaveMediaBlob(
   uid: string,
   mediaId: string,
-  dataUrl: string
+  dataUrl: string,
+  onProgress?: (pct: number) => void,
+  options?: { isFresh?: boolean }
 ): Promise<void> {
   if (!uid || !mediaId || !dataUrl || !dataUrl.startsWith('data:')) return;
   const cleanMediaId = safeId(mediaId);
@@ -747,15 +862,35 @@ export async function cloudSaveMediaBlob(
   const totalChunks = Math.ceil(totalBytes / MEDIA_CHUNK_SIZE);
   if (totalChunks < 1 || totalChunks > MAX_MEDIA_CHUNKS || totalBytes > 31360000) {
     throw new Error(
-      'Video exceeds the 23 MB cloud backup limit. Please upload a slightly smaller or compressed video.'
+      'Video exceeds the 22 MB cloud sync limit. Please choose a smaller or compressed video.'
     );
   }
 
   const dedupeKey = `${uid}:${cleanMediaId}:${totalBytes}`;
-  if (uploadedCloudMediaKeys.has(dedupeKey)) return;
+  if (uploadedCloudMediaKeys.has(dedupeKey)) {
+    onProgress?.(100);
+    return;
+  }
+
+  if (onProgress) {
+    let set = uploadProgressListeners.get(dedupeKey);
+    if (!set) {
+      set = new Set();
+      uploadProgressListeners.set(dedupeKey, set);
+    }
+    set.add(onProgress);
+    const lastPct = uploadLastProgress.get(dedupeKey);
+    if (typeof lastPct === 'number') {
+      onProgress(lastPct);
+    }
+  }
 
   const existingTask = inFlightMediaUploads.get(dedupeKey);
-  if (existingTask) return existingTask;
+  if (existingTask) {
+    return existingTask.finally(() => {
+      if (onProgress) uploadProgressListeners.get(dedupeKey)?.delete(onProgress);
+    });
+  }
 
   const task = (async () => {
     const mediaPath = `users/${uid}/media/${cleanMediaId}`;
@@ -764,51 +899,90 @@ export async function cloudSaveMediaBlob(
     const header = commaIdx !== -1 ? dataUrl.slice(5, commaIdx) : '';
     const mimeType = clampStr(header.split(';')[0] || 'application/octet-stream', 80, 'video/mp4');
 
-    let mediaDocExists = false;
+    let doneSet = uploadedChunkIndicesByKey.get(dedupeKey);
+    if (!doneSet) {
+      doneSet = new Set<number>();
+      uploadedChunkIndicesByKey.set(dedupeKey, doneSet);
+    }
+
+    const mediaKeyForUser = `${uid}:${cleanMediaId}`;
+    const canResumeFromMemory = knownExistingMediaIds.has(mediaKeyForUser) && doneSet.size > 0;
+    const isBrandNewFresh =
+      Boolean(options?.isFresh) && !knownExistingMediaIds.has(mediaKeyForUser) && doneSet.size === 0;
+
+    let mediaDocExists = canResumeFromMemory;
+    let sameSizeAndCount = canResumeFromMemory;
     const existingChunkIds = new Set<string>();
-    try {
-      const existingSnap = await getDoc(mediaRef);
-      if (existingSnap.exists()) {
-        mediaDocExists = true;
-        const d = existingSnap.data();
-        const chunksSnap = await getDocs(
-          query(
-            collection(db, `${mediaPath}/chunks`),
-            where('ownerId', '==', uid),
-            limit(MAX_MEDIA_CHUNKS)
-          )
+    for (const idx of doneSet) {
+      existingChunkIds.add(`chunk_${String(idx).padStart(3, '0')}`);
+    }
+
+    notifyUploadProgress(
+      dedupeKey,
+      doneSet.size > 0 ? Math.max(3, (doneSet.size / totalChunks) * 99) : 2
+    );
+
+    if (!isBrandNewFresh && !canResumeFromMemory) {
+      try {
+        const existingSnap = await withTimeout(
+          getDoc(mediaRef),
+          8000,
+          'Cloud media check'
         );
-        for (const cd of chunksSnap.docs) {
-          existingChunkIds.add(cd.id);
+        if (existingSnap.exists()) {
+          mediaDocExists = true;
+          knownExistingMediaIds.add(mediaKeyForUser);
+          const d = existingSnap.data();
+          sameSizeAndCount = d.totalBytes === totalBytes && d.totalChunks === totalChunks;
+          const chunksSnap = await withTimeout(
+            getDocs(
+              query(
+                collection(db, `${mediaPath}/chunks`),
+                where('ownerId', '==', uid),
+                limit(MAX_MEDIA_CHUNKS)
+              )
+            ),
+            12000,
+            'Cloud chunk check'
+          );
+          for (const cd of chunksSnap.docs) {
+            existingChunkIds.add(cd.id);
+            if (sameSizeAndCount) {
+              const match = /^chunk_(\d+)$/.exec(cd.id);
+              if (match) {
+                const parsedIdx = Number(match[1]);
+                if (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < totalChunks) {
+                  doneSet.add(parsedIdx);
+                }
+              }
+            }
+          }
+          if (!sameSizeAndCount) {
+            doneSet.clear();
+          }
+          if (sameSizeAndCount && doneSet.size >= totalChunks) {
+            uploadedCloudMediaKeys.add(dedupeKey);
+            uploadedChunkIndicesByKey.delete(dedupeKey);
+            notifyUploadProgress(dedupeKey, 100);
+            return;
+          }
+          if (doneSet.size > 0) {
+            notifyUploadProgress(dedupeKey, Math.max(3, (doneSet.size / totalChunks) * 99));
+          }
         }
-        if (
-          d.totalBytes === totalBytes &&
-          d.totalChunks === totalChunks &&
-          chunksSnap.size >= totalChunks
-        ) {
-          uploadedCloudMediaKeys.add(dedupeKey);
-          return;
-        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, mediaPath);
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, mediaPath);
     }
 
-    const chunks: string[] = [];
-    for (let i = 0; i < totalChunks; i++) {
-      chunks.push(dataUrl.slice(i * MEDIA_CHUNK_SIZE, (i + 1) * MEDIA_CHUNK_SIZE));
-    }
-
-    const writeChunkOp = (
-      batch: ReturnType<typeof writeBatch>,
-      i: number
-    ) => {
+    const writeChunkOp = (batch: ReturnType<typeof writeBatch>, i: number) => {
       const chunkId = `chunk_${String(i).padStart(3, '0')}`;
       const chunkRef = doc(db, 'users', uid, 'media', cleanMediaId, 'chunks', chunkId);
+      const slice = dataUrl.slice(i * MEDIA_CHUNK_SIZE, (i + 1) * MEDIA_CHUNK_SIZE);
       if (existingChunkIds.has(chunkId)) {
         batch.update(chunkRef, {
           index: i,
-          chunk: chunks[i],
+          chunk: slice,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -817,7 +991,7 @@ export async function cloudSaveMediaBlob(
           mediaId: cleanMediaId,
           id: chunkId,
           index: i,
-          chunk: chunks[i],
+          chunk: slice,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -828,66 +1002,78 @@ export async function cloudSaveMediaBlob(
       buildBatch: () => ReturnType<typeof writeBatch>,
       errPath: string
     ) => {
-      try {
-        await buildBatch().commit();
-      } catch (firstErr) {
-        const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
-        if (msg.includes('permission') || msg.includes('missing or insufficient')) {
-          handleFirestoreError(firstErr, OperationType.WRITE, errPath);
-        }
-        await new Promise((r) => setTimeout(r, 700));
+      const delays = [800, 1800];
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
         try {
-          await buildBatch().commit();
+          await withTimeout(buildBatch().commit(), 18000, 'Video chunk upload');
+          return;
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, errPath);
+          if (isAuthOrPermissionError(err) || isQuotaError(err) || attempt === delays.length) {
+            handleFirestoreError(err, OperationType.WRITE, errPath);
+          }
+          await new Promise((r) => setTimeout(r, delays[attempt]));
         }
       }
     };
 
-    // Write parent media metadata + first chunk (~490 KB), then 2 chunks (~980 KB) per batch so mobile 4G+ never stalls
-    const FIRST_BATCH_CHUNKS = 1;
-    const SUBSEQUENT_BATCH_CHUNKS = 2;
-
-    await commitBatchWithRetry(() => {
-      const firstBatch = writeBatch(db);
-      if (mediaDocExists) {
-        firstBatch.update(mediaRef, {
-          mimeType,
-          totalChunks,
-          totalBytes,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        firstBatch.set(mediaRef, {
-          ownerId: uid,
-          id: cleanMediaId,
-          mimeType,
-          totalChunks,
-          totalBytes,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+    // Write parent metadata + chunk 0 first, then 1 chunk (~490 KB) per commit so long-polling on mobile 4G+ never stalls
+    const needsMetaWrite = !mediaDocExists || !sameSizeAndCount;
+    const needsChunkZero = totalChunks > 0 && !doneSet.has(0);
+    if (needsMetaWrite || needsChunkZero) {
+      await commitBatchWithRetry(() => {
+        const firstBatch = writeBatch(db);
+        if (!mediaDocExists) {
+          firstBatch.set(mediaRef, {
+            ownerId: uid,
+            id: cleanMediaId,
+            mimeType,
+            totalChunks,
+            totalBytes,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (!sameSizeAndCount) {
+          firstBatch.update(mediaRef, {
+            mimeType,
+            totalChunks,
+            totalBytes,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (needsChunkZero) {
+          writeChunkOp(firstBatch, 0);
+        }
+        return firstBatch;
+      }, mediaPath);
+      mediaDocExists = true;
+      sameSizeAndCount = true;
+      knownExistingMediaIds.add(mediaKeyForUser);
+      if (needsChunkZero) {
+        doneSet.add(0);
+        existingChunkIds.add('chunk_000');
       }
-      for (let i = 0; i < Math.min(FIRST_BATCH_CHUNKS, chunks.length); i++) {
-        writeChunkOp(firstBatch, i);
-      }
-      return firstBatch;
-    }, mediaPath);
+      notifyUploadProgress(dedupeKey, Math.max(3, (doneSet.size / totalChunks) * 99));
+    }
 
-    for (let start = FIRST_BATCH_CHUNKS; start < chunks.length; start += SUBSEQUENT_BATCH_CHUNKS) {
-      const end = Math.min(chunks.length, start + SUBSEQUENT_BATCH_CHUNKS);
+    for (let i = 1; i < totalChunks; i++) {
+      if (doneSet.has(i)) continue;
       await commitBatchWithRetry(() => {
         const batch = writeBatch(db);
-        for (let i = start; i < end; i++) {
-          writeChunkOp(batch, i);
-        }
+        writeChunkOp(batch, i);
         return batch;
       }, `${mediaPath}/chunks`);
+      doneSet.add(i);
+      existingChunkIds.add(`chunk_${String(i).padStart(3, '0')}`);
+      notifyUploadProgress(dedupeKey, Math.max(3, (doneSet.size / totalChunks) * 99));
     }
 
     uploadedCloudMediaKeys.add(dedupeKey);
+    uploadedChunkIndicesByKey.delete(dedupeKey);
+    notifyUploadProgress(dedupeKey, 100);
   })().finally(() => {
     inFlightMediaUploads.delete(dedupeKey);
+    uploadProgressListeners.delete(dedupeKey);
+    uploadLastProgress.delete(dedupeKey);
   });
 
   inFlightMediaUploads.set(dedupeKey, task);
@@ -901,61 +1087,113 @@ export async function cloudLoadMediaBlob(uid: string, mediaId: string): Promise<
   const pending = inFlightMediaDownloads.get(key);
   if (pending) return pending;
 
+  const forgetUploadedKey = () => {
+    const prefix = `${uid}:${cleanMediaId}:`;
+    for (const k of Array.from(uploadedCloudMediaKeys)) {
+      if (k.startsWith(prefix)) uploadedCloudMediaKeys.delete(k);
+    }
+    knownExistingMediaIds.delete(`${uid}:${cleanMediaId}`);
+  };
+
+  const withReadRetry = async <T,>(
+    op: () => Promise<T>,
+    opType: OperationType,
+    errPath: string
+  ): Promise<T> => {
+    const delays = [700, 1600];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await op();
+      } catch (err) {
+        if (isAuthOrPermissionError(err) || isQuotaError(err) || attempt === delays.length) {
+          handleFirestoreError(err, opType, errPath);
+        }
+        await new Promise((r) => setTimeout(r, delays[attempt]));
+      }
+    }
+    throw new Error('Failed to load cloud media.');
+  };
+
   const task = (async () => {
     const mediaPath = `users/${uid}/media/${cleanMediaId}`;
-    let totalChunks = 0;
-    let totalBytes = 0;
-    try {
-      const snap = await getDoc(doc(db, 'users', uid, 'media', cleanMediaId));
-      if (!snap.exists()) return null;
-      const d = snap.data();
-      totalChunks = Number(d.totalChunks || 0);
-      totalBytes = Number(d.totalBytes || 0);
-      if (totalChunks < 1 || totalChunks > MAX_MEDIA_CHUNKS) return null;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, mediaPath);
+    const snap = await withReadRetry(
+      () => withTimeout(getDoc(doc(db, 'users', uid, 'media', cleanMediaId)), 8000, 'Cloud read'),
+      OperationType.GET,
+      mediaPath
+    );
+    if (!snap.exists()) {
+      forgetUploadedKey();
+      return null;
+    }
+    const d = snap.data();
+    const totalChunks = Number(d.totalChunks || 0);
+    const totalBytes = Number(d.totalBytes || 0);
+    if (totalChunks < 1 || totalChunks > MAX_MEDIA_CHUNKS) {
+      forgetUploadedKey();
+      return null;
     }
 
     const chunksPath = `${mediaPath}/chunks`;
-    try {
-      const q = query(
-        collection(db, chunksPath),
-        where('ownerId', '==', uid),
-        limit(MAX_MEDIA_CHUNKS)
-      );
-      const snap = await getDocs(q);
-      if (snap.empty) return null;
-
-      const byIndex = new Map<number, string>();
-      for (const d of snap.docs) {
-        const data = d.data() as { index?: number; chunk?: string };
-        if (
-          typeof data.index === 'number' &&
-          data.index >= 0 &&
-          data.index < totalChunks &&
-          typeof data.chunk === 'string'
-        ) {
-          byIndex.set(data.index, data.chunk);
-        }
-      }
-
-      if (byIndex.size < totalChunks) return null;
-
-      const joinedParts: string[] = [];
-      for (let i = 0; i < totalChunks; i++) {
-        const part = byIndex.get(i);
-        if (!part) return null;
-        joinedParts.push(part);
-      }
-      const joined = joinedParts.join('');
-      if (!joined.startsWith('data:')) return null;
-      if (totalBytes > 0 && joined.length !== totalBytes) return null;
-
-      uploadedCloudMediaKeys.add(`${uid}:${cleanMediaId}:${joined.length}`);
-      return joined;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, chunksPath);
+    const chunksSnap = await withReadRetry(
+      () =>
+        withTimeout(
+          getDocs(
+            query(
+              collection(db, chunksPath),
+              where('ownerId', '==', uid),
+              limit(MAX_MEDIA_CHUNKS)
+            )
+          ),
+          18000,
+          'Cloud download'
+        ),
+      OperationType.LIST,
+      chunksPath
+    );
+    if (chunksSnap.empty) {
+      forgetUploadedKey();
+      return null;
     }
+
+    const byIndex = new Map<number, string>();
+    for (const docSnap of chunksSnap.docs) {
+      const data = docSnap.data() as { index?: number; chunk?: string };
+      if (
+        typeof data.index === 'number' &&
+        data.index >= 0 &&
+        data.index < totalChunks &&
+        typeof data.chunk === 'string'
+      ) {
+        byIndex.set(data.index, data.chunk);
+      }
+    }
+
+    if (byIndex.size < totalChunks) {
+      forgetUploadedKey();
+      return null;
+    }
+
+    const joinedParts: string[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const part = byIndex.get(i);
+      if (!part) {
+        forgetUploadedKey();
+        return null;
+      }
+      joinedParts.push(part);
+    }
+    const joined = joinedParts.join('');
+    if (!joined.startsWith('data:')) {
+      forgetUploadedKey();
+      return null;
+    }
+    if (totalBytes > 0 && joined.length !== totalBytes) {
+      forgetUploadedKey();
+      return null;
+    }
+
+    uploadedCloudMediaKeys.add(`${uid}:${cleanMediaId}:${joined.length}`);
+    return joined;
   })().finally(() => {
     inFlightMediaDownloads.delete(key);
   });

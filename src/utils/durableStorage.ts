@@ -1,5 +1,9 @@
 import type { PersistedWorkspace } from '../store/useAdsStore';
-import { emitCapturedThumbnail } from './mediaThumbnail';
+import {
+  blobToDataUrl,
+  registerPlayableMediaUrl,
+  registerTrackedObjectUrl,
+} from './mediaThumbnail';
 
 const DB_NAME = 'meta_ads_durable_db';
 const DB_VERSION = 1;
@@ -8,210 +12,291 @@ const STORE_MEDIA = 'media';
 const WORKSPACE_RECORD_KEY = 'current_workspace';
 
 export const LIGHT_STORAGE_KEY = 'meta_ads_mobile_workspace_v3';
+const PREV_STORAGE_KEY = 'meta_ads_mobile_workspace_v2';
+const LAST_CLOUD_UID_KEY = 'meta_ads_last_cloud_uid_v1';
+
+export const MAX_CLOUD_MEDIA_FILE_BYTES = 22 * 1024 * 1024;
+export const MAX_LOCAL_MEDIA_FILE_BYTES = 60 * 1024 * 1024;
+export const MAX_CLOUD_MEDIA_DATAURL_CHARS = 31360000;
+
+function withIdbTimeout<T>(promise: Promise<T>, fallback: T, ms = 6000): Promise<T> {
+  if (typeof window === 'undefined') return promise;
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(fallback);
+      }
+    );
+  });
+}
+
+export function getLastCloudUid(): string | null {
+  try {
+    const val = localStorage.getItem(LAST_CLOUD_UID_KEY);
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLastCloudUid(uid: string | null): void {
+  try {
+    if (uid && uid.trim().length > 0) {
+      localStorage.setItem(LAST_CLOUD_UID_KEY, uid.trim());
+    } else {
+      localStorage.removeItem(LAST_CLOUD_UID_KEY);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
 
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_WORKSPACE)) {
-          db.createObjectStore(STORE_WORKSPACE);
-        }
-        if (!db.objectStoreNames.contains(STORE_MEDIA)) {
-          db.createObjectStore(STORE_MEDIA);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+  return withIdbTimeout(
+    new Promise<IDBDatabase | null>((resolve) => {
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_WORKSPACE)) {
+            db.createObjectStore(STORE_WORKSPACE);
+          }
+          if (!db.objectStoreNames.contains(STORE_MEDIA)) {
+            db.createObjectStore(STORE_MEDIA);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    }),
+    null,
+    5000
+  );
 }
 
 export async function loadWorkspaceFromIndexedDB(): Promise<Partial<PersistedWorkspace> | null> {
   const db = await openDatabase();
   if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_WORKSPACE, 'readonly');
-      const store = tx.objectStore(STORE_WORKSPACE);
-      const req = store.get(WORKSPACE_RECORD_KEY);
-      req.onsuccess = () => {
-        resolve((req.result as Partial<PersistedWorkspace> | undefined) || null);
-      };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
+  return withIdbTimeout(
+    new Promise<Partial<PersistedWorkspace> | null>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_WORKSPACE, 'readonly');
+        const store = tx.objectStore(STORE_WORKSPACE);
+        const req = store.get(WORKSPACE_RECORD_KEY);
+        req.onsuccess = () => {
+          resolve((req.result as Partial<PersistedWorkspace> | undefined) || null);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    }),
+    null,
+    5000
+  );
 }
 
-const uploadedMediaKeys = new Set<string>();
-const verifiedServerMediaKeys = new Set<string>();
 const savedIdbMediaKeys = new Set<string>();
 
-export interface SavedMediaUploadResult {
-  thumbnailDataUrl?: string;
-  durationSeconds?: number;
-  optimizedDataUrl?: string;
+export function markMediaDataUrlSavedInIDB(mediaId: string, dataUrlLength: number): void {
+  if (!mediaId || dataUrlLength <= 0) return;
+  savedIdbMediaKeys.add(`${mediaId}:${dataUrlLength}`);
 }
 
-const savedUploadResults = new Map<string, SavedMediaUploadResult>();
-const inFlightMediaSaves = new Map<string, Promise<SavedMediaUploadResult | null>>();
+async function dataUrlToBlobAsync(dataUrl: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(dataUrl);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return blob && blob.size > 0 ? blob : null;
+  } catch {
+    return null;
+  }
+}
 
-function putSingleMediaInIDB(mediaId: string, dataUrl: string): Promise<void> {
-  if (!mediaId || !dataUrl) return Promise.resolve();
-  const cacheKey = `${mediaId}:${dataUrl.length}`;
-  if (savedIdbMediaKeys.has(cacheKey)) return Promise.resolve();
+async function readIdbMediaValue(val: unknown): Promise<string | null> {
+  if (typeof val === 'string' && val.startsWith('data:')) {
+    return val;
+  }
+  if (typeof Blob !== 'undefined' && val instanceof Blob && val.size > 0) {
+    const blobUrl = registerTrackedObjectUrl(URL.createObjectURL(val));
+    if (val.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
+      return blobUrl;
+    }
+    const dataUrl = await blobToDataUrl(val, 15000);
+    if (dataUrl) {
+      registerPlayableMediaUrl(dataUrl, blobUrl);
+      return dataUrl;
+    }
+    return blobUrl;
+  }
+  return null;
+}
 
-  return openDatabase().then((db) => {
-    if (!db) return;
-    return new Promise<void>((resolve) => {
+/**
+ * Store a raw File/Blob directly in IndexedDB without any base64 encoding/decoding.
+ */
+export async function saveRawBlobToIDB(
+  mediaId: string,
+  blob: Blob,
+  knownDataUrlLength?: number
+): Promise<boolean> {
+  if (!mediaId || !blob || blob.size <= 0) return false;
+  const blobKey = `${mediaId}:blob:${blob.size}`;
+  if (savedIdbMediaKeys.has(blobKey)) {
+    if (knownDataUrlLength) savedIdbMediaKeys.add(`${mediaId}:${knownDataUrlLength}`);
+    return true;
+  }
+
+  const db = await openDatabase();
+  if (!db) return false;
+
+  const ok = await withIdbTimeout(
+    new Promise<boolean>((resolve) => {
       try {
         const tx = db.transaction(STORE_MEDIA, 'readwrite');
-        tx.objectStore(STORE_MEDIA).put(dataUrl, mediaId);
+        tx.objectStore(STORE_MEDIA).put(blob, mediaId);
+        tx.oncomplete = () => {
+          savedIdbMediaKeys.add(blobKey);
+          if (knownDataUrlLength) savedIdbMediaKeys.add(`${mediaId}:${knownDataUrlLength}`);
+          resolve(true);
+        };
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    }),
+    false,
+    8000
+  );
+  return ok;
+}
+
+/**
+ * Store media as binary Blob in IndexedDB using native async decoding (zero UI freeze).
+ */
+export async function saveMediaBlobToIDB(mediaId: string, dataUrl: string): Promise<void> {
+  if (!mediaId || !dataUrl || !dataUrl.startsWith('data:')) return;
+  const cacheKey = `${mediaId}:${dataUrl.length}`;
+  if (savedIdbMediaKeys.has(cacheKey)) return;
+
+  const db = await openDatabase();
+  if (!db) return;
+
+  const blob = await dataUrlToBlobAsync(dataUrl);
+  const valueToStore: Blob | string = blob || dataUrl;
+
+  await withIdbTimeout(
+    new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_MEDIA, 'readwrite');
+        tx.objectStore(STORE_MEDIA).put(valueToStore, mediaId);
         tx.oncomplete = () => {
           savedIdbMediaKeys.add(cacheKey);
+          if (blob) savedIdbMediaKeys.add(`${mediaId}:blob:${blob.size}`);
           resolve();
         };
         tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       } catch {
         resolve();
       }
-    });
-  });
+    }),
+    undefined,
+    8000
+  );
 }
 
-export function saveMediaBlobToServerAndIDB(
-  mediaId: string,
-  dataUrl: string
-): Promise<SavedMediaUploadResult | null> {
-  if (!mediaId || !dataUrl) return Promise.resolve(null);
-  const dedupeKey = `${mediaId}:${dataUrl.length}`;
-  const cachedResult = savedUploadResults.get(dedupeKey);
-  if (cachedResult) return Promise.resolve(cachedResult);
+export async function getSingleMediaFromIDB(mediaId: string): Promise<string | null> {
+  if (!mediaId) return null;
+  const db = await openDatabase();
+  if (!db) return null;
 
-  const pending = inFlightMediaSaves.get(dedupeKey);
-  if (pending) return pending;
-
-  const task = (async (): Promise<SavedMediaUploadResult | null> => {
-    await putSingleMediaInIDB(mediaId, dataUrl);
-
-    if (uploadedMediaKeys.has(dedupeKey)) {
-      return savedUploadResults.get(dedupeKey) || null;
-    }
-    uploadedMediaKeys.add(dedupeKey);
-
-    try {
-      const CHUNK_THRESHOLD = 10 * 1024 * 1024;
-      let payload: SavedMediaUploadResult | null = null;
-
-      if (dataUrl.length <= CHUNK_THRESHOLD) {
-        // Do NOT set keepalive: true here — browsers hard-fail keepalive requests > 64KB
-        const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dataUrl }),
-        });
-        if (!res.ok) {
-          uploadedMediaKeys.delete(dedupeKey);
-          return null;
-        }
-        verifiedServerMediaKeys.add(dedupeKey);
-        payload = (await res.json().catch(() => null)) as SavedMediaUploadResult | null;
-      } else {
-        const CHUNK_SIZE = 8 * 1024 * 1024;
-        const total = Math.ceil(dataUrl.length / CHUNK_SIZE);
-        let allOk = true;
-        for (let index = 0; index < total; index++) {
-          const chunk = dataUrl.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE);
-          const res = await fetch(`/api/media/${encodeURIComponent(mediaId)}/chunk`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chunk, index, total }),
-          });
-          if (!res.ok) {
-            allOk = false;
-            break;
-          }
-          if (index === total - 1) {
-            payload = (await res.json().catch(() => null)) as SavedMediaUploadResult | null;
-          }
-        }
-        if (!allOk) {
-          uploadedMediaKeys.delete(dedupeKey);
-          return null;
-        }
-        verifiedServerMediaKeys.add(dedupeKey);
+  const raw = await withIdbTimeout(
+    new Promise<unknown>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_MEDIA, 'readonly');
+        const req = tx.objectStore(STORE_MEDIA).get(mediaId);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
       }
+    }),
+    null,
+    6000
+  );
 
-      if (payload?.optimizedDataUrl && payload.optimizedDataUrl.startsWith('data:video')) {
-        const optKey = `${mediaId}:${payload.optimizedDataUrl.length}`;
-        uploadedMediaKeys.add(optKey);
-        verifiedServerMediaKeys.add(optKey);
-        savedUploadResults.set(optKey, payload);
-        await putSingleMediaInIDB(mediaId, payload.optimizedDataUrl);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(
-            new CustomEvent('meta-ads-media-optimized', {
-              detail: { cacheKey: mediaId, dataUrl: payload.optimizedDataUrl },
-            })
-          );
-        }
-      }
-
-      if (payload?.thumbnailDataUrl) {
-        emitCapturedThumbnail(mediaId, payload.thumbnailDataUrl, payload.durationSeconds);
-      }
-      if (payload) {
-        savedUploadResults.set(dedupeKey, payload);
-      }
-      return payload;
-    } catch {
-      uploadedMediaKeys.delete(dedupeKey);
-      return null;
-    }
-  })().finally(() => {
-    inFlightMediaSaves.delete(dedupeKey);
-  });
-
-  inFlightMediaSaves.set(dedupeKey, task);
-  return task;
+  if (!raw) return null;
+  return readIdbMediaValue(raw);
 }
 
-async function ensureServerHasMedia(mediaId: string, dataUrl: string): Promise<void> {
-  if (!mediaId || !dataUrl) return;
-  const dedupeKey = `${mediaId}:${dataUrl.length}`;
-  if (verifiedServerMediaKeys.has(dedupeKey)) return;
-  verifiedServerMediaKeys.add(dedupeKey);
+export async function clearLocalWorkspaceAndMedia(): Promise<void> {
+  savedIdbMediaKeys.clear();
   try {
-    const headRes = await fetch(`/api/media/${encodeURIComponent(mediaId)}`, { method: 'HEAD' });
-    if (headRes.ok) return;
-    await saveMediaBlobToServerAndIDB(mediaId, dataUrl);
+    localStorage.removeItem(LIGHT_STORAGE_KEY);
+    localStorage.removeItem(PREV_STORAGE_KEY);
   } catch {
-    verifiedServerMediaKeys.delete(dedupeKey);
+    // Ignore storage removal errors
   }
+
+  const db = await openDatabase();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction([STORE_WORKSPACE, STORE_MEDIA], 'readwrite');
+      tx.objectStore(STORE_WORKSPACE).clear();
+      tx.objectStore(STORE_MEDIA).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 export async function saveWorkspaceToIndexedDB(workspace: PersistedWorkspace): Promise<void> {
   const db = await openDatabase();
   if (!db) return;
 
-  // Store ONLY compact workspace in STORE_WORKSPACE so duplicate multi-adset blobs never abort IDB transactions on mobile Firefox
+  // Store ONLY compact workspace in STORE_WORKSPACE so duplicate multi-adset blobs never abort IDB transactions on mobile browsers
   const compact = compactWorkspaceMedia(workspace, false);
-  await new Promise<void>((resolve) => {
-    try {
-      const tx = db.transaction(STORE_WORKSPACE, 'readwrite');
-      tx.objectStore(STORE_WORKSPACE).put(compact, WORKSPACE_RECORD_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
+  await withIdbTimeout(
+    new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_WORKSPACE, 'readwrite');
+        tx.objectStore(STORE_WORKSPACE).put(compact, WORKSPACE_RECORD_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    }),
+    undefined,
+    5000
+  );
 
   // Persist each unique media blob individually in STORE_MEDIA
   const writtenKeys = new Map<string, string>();
@@ -225,101 +310,38 @@ export async function saveWorkspaceToIndexedDB(workspace: PersistedWorkspace): P
   }
 
   for (const [mediaKey, dataUrl] of writtenKeys.entries()) {
-    await putSingleMediaInIDB(mediaKey, dataUrl);
+    await saveMediaBlobToIDB(mediaKey, dataUrl);
   }
 }
 
 export async function hydrateMediaFromIndexedDB(
   workspace: PersistedWorkspace
 ): Promise<PersistedWorkspace> {
-  // Background-verify any already-present media blobs are also mirrored on the server
-  const alreadyPresent = new Map<string, string>();
-  for (const c of workspace.campaigns) {
-    if (c.creative?.customMediaDataUrl && c.creative.customMediaDataUrl.length >= 20000) {
-      const refId = c.creative.mediaRefId || c.id;
-      if (!alreadyPresent.has(refId)) {
-        alreadyPresent.set(refId, c.creative.customMediaDataUrl);
-      }
-    }
-  }
-  for (const [refId, dataUrl] of alreadyPresent.entries()) {
-    void ensureServerHasMedia(refId, dataUrl);
-  }
-
   const missingMediaCampaigns = workspace.campaigns.filter(
-    (c) => (c.creative?.mediaRefId || c.creative?.creativeVariant === 'studio_blue') && !c.creative?.customMediaDataUrl
+    (c) =>
+      (c.creative?.mediaRefId || c.creative?.creativeVariant === 'studio_blue') &&
+      !c.creative?.customMediaDataUrl
   );
   if (missingMediaCampaigns.length === 0) return workspace;
 
   const uniqueRefIds = Array.from(
     new Set(
       missingMediaCampaigns
-        .map((c) => c.creative?.mediaRefId || c.id)
+        .flatMap((c) => [c.creative?.mediaRefId, c.id])
         .filter((id): id is string => Boolean(id))
     )
   );
 
-  const db = await openDatabase();
   const resolvedByRef = new Map<string, string>();
-  const resolvedFromIDB = new Set<string>();
-
-  if (db) {
-    await Promise.all(
-      uniqueRefIds.map(
-        (refId) =>
-          new Promise<void>((resolve) => {
-            try {
-              const tx = db.transaction(STORE_MEDIA, 'readonly');
-              const req = tx.objectStore(STORE_MEDIA).get(refId);
-              req.onsuccess = () => {
-                if (typeof req.result === 'string' && req.result.length > 0) {
-                  resolvedByRef.set(refId, req.result);
-                  resolvedFromIDB.add(refId);
-                }
-                resolve();
-              };
-              req.onerror = () => resolve();
-            } catch {
-              resolve();
-            }
-          })
-      )
-    );
-  }
-
-  for (const refId of resolvedFromIDB) {
-    const dataUrl = resolvedByRef.get(refId);
+  for (const refId of uniqueRefIds) {
+    const dataUrl = await getSingleMediaFromIDB(refId);
     if (dataUrl) {
-      void ensureServerHasMedia(refId, dataUrl);
+      resolvedByRef.set(refId, dataUrl);
+      if (dataUrl.startsWith('data:')) {
+        savedIdbMediaKeys.add(`${refId}:${dataUrl.length}`);
+      }
     }
   }
-
-  // Fallback to server media store once per unique refId for anything not in IndexedDB
-  await Promise.all(
-    uniqueRefIds.map(async (refId) => {
-      if (resolvedByRef.has(refId)) return;
-      try {
-        const res = await fetch(`/api/media/${encodeURIComponent(refId)}`);
-        if (res.ok) {
-          const data = (await res.json()) as { dataUrl?: string };
-          if (data?.dataUrl) {
-            resolvedByRef.set(refId, data.dataUrl);
-            verifiedServerMediaKeys.add(`${refId}:${data.dataUrl.length}`);
-            if (db) {
-              try {
-                const tx = db.transaction(STORE_MEDIA, 'readwrite');
-                tx.objectStore(STORE_MEDIA).put(data.dataUrl, refId);
-              } catch {
-                // Ignore cache write error
-              }
-            }
-          }
-        }
-      } catch {
-        // Ignore network errors
-      }
-    })
-  );
 
   if (resolvedByRef.size === 0) return workspace;
 
@@ -350,7 +372,9 @@ function compactWorkspaceMedia(
     ...workspace,
     campaigns: workspace.campaigns.map((c) => {
       const rawMedia = c.creative?.customMediaDataUrl;
-      const shouldStripMedia = Boolean(rawMedia && rawMedia.length >= 20000);
+      const shouldStripMedia = Boolean(
+        rawMedia && (rawMedia.length >= 20000 || rawMedia.startsWith('blob:'))
+      );
       if (!shouldStripMedia && !stripThumbnails) return c;
       return {
         ...c,
@@ -385,8 +409,3 @@ export function saveWorkspaceToLocalStorageSafe(workspace: PersistedWorkspace): 
     // Ignore if storage is completely disabled
   }
 }
-
-export function buildServerSafeWorkspace(workspace: PersistedWorkspace): PersistedWorkspace {
-  return compactWorkspaceMedia(workspace, false);
-}
-

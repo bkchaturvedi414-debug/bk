@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { AdPreviewScreen } from './components/AdPreviewScreen';
-import { AndroidShell } from './components/AndroidShell';
+import { AndroidShell, type BatteryIconStyle } from './components/AndroidShell';
 import { AuthScreen } from './components/AuthScreen';
 import { BillingScreen } from './components/BillingScreen';
 import { BottomSheet } from './components/BottomSheet';
 import { CampaignDetailScreen } from './components/CampaignDetailScreen';
 import { CampaignFormSheet } from './components/CampaignFormSheet';
-import { DashboardScreen } from './components/DashboardScreen';
+import { DashboardScreen, type BottomNavStyle } from './components/DashboardScreen';
 import { EditAdCreativeScreen } from './components/EditAdCreativeScreen';
 import { PaymentActivityScreen } from './components/PaymentActivityScreen';
 import { SelectAccountScreen } from './components/SelectAccountScreen';
@@ -15,6 +15,8 @@ import { useAdsStore } from './store/useAdsStore';
 import type { Campaign, DashboardTab, ScreenRoute } from './types/ads';
 
 const HIDE_BARS_STORAGE_KEY = 'meta_ads_hide_bars_v2';
+const BATTERY_STYLE_STORAGE_KEY = 'meta_ads_battery_style_v1';
+const BOTTOM_NAV_STYLE_STORAGE_KEY = 'meta_ads_bottom_nav_style_by_acc_v1';
 
 export default function App() {
   const store = useAdsStore();
@@ -35,6 +37,51 @@ export default function App() {
   const [manualFullscreen, setManualFullscreen] = useState<boolean>(false);
   const [isTopLevelAndroidBrowser, setIsTopLevelAndroidBrowser] = useState<boolean>(false);
 
+  const [batteryStyle, setBatteryStyle] = useState<BatteryIconStyle>(() => {
+    try {
+      const saved = localStorage.getItem(BATTERY_STYLE_STORAGE_KEY);
+      if (
+        saved === 'classic' ||
+        saved === 'vertical' ||
+        saved === 'ios_pill' ||
+        saved === 'miui_inside'
+      ) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return 'classic';
+  });
+
+  const [bottomNavStyleByAccount, setBottomNavStyleByAccount] = useState<
+    Record<string, BottomNavStyle>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(BOTTOM_NAV_STYLE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          const clean: Record<string, BottomNavStyle> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (
+              v === 'classic_3' ||
+              v === 'gauge_3' ||
+              v === 'classic_4_dot' ||
+              v === 'gauge_4'
+            ) {
+              clean[k] = v;
+            }
+          }
+          return clean;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return {};
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem(HIDE_BARS_STORAGE_KEY, String(hideSimulatedBars));
@@ -42,6 +89,22 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [hideSimulatedBars]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BATTERY_STYLE_STORAGE_KEY, batteryStyle);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [batteryStyle]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOTTOM_NAV_STYLE_STORAGE_KEY, JSON.stringify(bottomNavStyleByAccount));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [bottomNavStyleByAccount]);
 
   useEffect(() => {
     const checkFs = () => {
@@ -161,6 +224,14 @@ export default function App() {
       activeTab={dashboardTab}
       isFullscreen={isFullscreenActive}
       hideSimulatedBars={hideSimulatedBars}
+      showAndroidSystemBars={showAndroidSystemBars}
+      batteryStyle={batteryStyle}
+      onChangeBatteryStyle={setBatteryStyle}
+      bottomNavStyle={bottomNavStyleByAccount[store.currentAccount.id] || 'classic_3'}
+      onChangeBottomNavStyle={(nextStyle) => {
+        const accId = store.currentAccount.id;
+        setBottomNavStyleByAccount((prev) => ({ ...prev, [accId]: nextStyle }));
+      }}
       cloudUser={store.cloudUser}
       cloudSyncStatus={store.cloudSyncStatus}
       cloudError={store.cloudError}
@@ -288,6 +359,8 @@ export default function App() {
           onOpenEditAdCreative={(id) => navigateTo({ name: 'edit_ad_creative', campaignId: id })}
           onOpenAdPreview={(id) => navigateTo({ name: 'ad_preview', campaignId: id })}
           onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
+          onUploadMedia={store.uploadMediaToCloud}
+          cloudUserUid={store.cloudUser?.uid || null}
         />
       );
     }
@@ -325,6 +398,8 @@ export default function App() {
         return (
           <AdPreviewScreen
             campaign={campaign}
+            cloudUserUid={store.cloudUser?.uid || null}
+            cloudAuthReady={store.cloudAuthReady}
             onBack={goBack}
             onToggleLike={store.toggleAdLike}
             onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
@@ -397,6 +472,7 @@ export default function App() {
       isDarkTheme={isDarkBillingRoute}
       showTopStatusBar={showAndroidSystemBars}
       showBottomNavBar={showAndroidSystemBars}
+      batteryStyle={batteryStyle}
       onPressRecents={() => setRecentsOpen((v) => !v)}
       onPressHome={goHome}
       onPressBack={goBack}
@@ -443,6 +519,8 @@ export default function App() {
           }}
           onSaveEdit={store.updateCampaign}
           onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
+          onUploadMedia={store.uploadMediaToCloud}
+          cloudUserUid={store.cloudUser?.uid || null}
         />
       )}
 

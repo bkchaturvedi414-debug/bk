@@ -6,6 +6,7 @@ import {
   MoreHorizontal,
   Pause,
   Play,
+  RotateCcw,
   SlidersHorizontal,
   ThumbsUp,
   Volume2,
@@ -24,13 +25,17 @@ import {
 
 interface AdPreviewScreenProps {
   campaign: Campaign;
+  cloudUserUid?: string | null;
+  cloudAuthReady?: boolean;
   onBack: () => void;
   onToggleLike: (campaignId: string) => void;
-  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<void>;
+  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<boolean>;
 }
 
 export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
   campaign,
+  cloudUserUid = null,
+  cloudAuthReady = true,
   onBack,
   onToggleLike,
   onEnsureMediaLoaded,
@@ -50,38 +55,65 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
   const [newComment, setNewComment] = useState('');
 
   const [isLoadingCloudMedia, setIsLoadingCloudMedia] = useState(false);
+  const [mediaAttempted, setMediaAttempted] = useState(false);
+  const [retryCounter, setRetryCounter] = useState(0);
 
   const hasVideoElement =
     creative.mediaType === 'Video' &&
     Boolean(
-      creative.customMediaDataUrl?.startsWith('data:video') ||
+      creative.customMediaDataUrl ||
         creative.mediaRefId ||
         creative.defaultVideoUrl ||
         creative.creativeVariant === 'portrait_red'
     );
 
-  // Hydrate full video from cloud if opened on a new browser before background sync completed
+  const isMissingCustomMedia = Boolean(creative.mediaRefId && !creative.customMediaDataUrl);
+
+  // Hydrate full video/image from IndexedDB or cloud on mount, on auth ready, and on manual retry
   useEffect(() => {
-    if (
-      creative.mediaType !== 'Video' ||
-      creative.customMediaDataUrl ||
-      !creative.mediaRefId ||
-      !onEnsureMediaLoaded
-    ) {
+    if (!isMissingCustomMedia || !onEnsureMediaLoaded) {
       setIsLoadingCloudMedia(false);
+      setMediaAttempted(false);
       return;
     }
     let cancelled = false;
     setIsLoadingCloudMedia(true);
-    void onEnsureMediaLoaded(campaign).finally(() => {
-      if (!cancelled) {
-        setIsLoadingCloudMedia(false);
-      }
-    });
+    void onEnsureMediaLoaded(campaign)
+      .then((loaded) => {
+        if (!cancelled) {
+          setIsLoadingCloudMedia(false);
+          if (!loaded && cloudAuthReady) {
+            setMediaAttempted(true);
+          } else if (loaded) {
+            setMediaAttempted(false);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsLoadingCloudMedia(false);
+          if (cloudAuthReady) setMediaAttempted(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [campaign, creative.mediaType, creative.customMediaDataUrl, creative.mediaRefId, onEnsureMediaLoaded]);
+  }, [
+    campaign.id,
+    creative.mediaRefId,
+    isMissingCustomMedia,
+    cloudUserUid,
+    cloudAuthReady,
+    retryCounter,
+    onEnsureMediaLoaded,
+  ]);
+
+  // Reset playing indicator cleanly if media is no longer available
+  useEffect(() => {
+    if (isMissingCustomMedia && isPlaying) {
+      setIsPlaying(false);
+    }
+  }, [isMissingCustomMedia, isPlaying]);
 
   // Pause video cleanly when switching placement or leaving Ad Preview
   useEffect(() => {
@@ -96,7 +128,7 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     setActivePlacement(next);
   };
 
-  // Sync play/pause for non-video fallback
+  // Sync play/pause for non-video fallback only
   useEffect(() => {
     if (hasVideoElement || !isPlaying) return;
     const interval = setInterval(() => {
@@ -115,22 +147,36 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     }
   }, [isMuted]);
 
+  const triggerRetryMedia = () => {
+    if (isLoadingCloudMedia) return;
+    setMediaAttempted(false);
+    setRetryCounter((c) => c + 1);
+  };
+
   const togglePlayPause = () => {
-    const next = !isPlaying;
-    setIsPlaying(next);
+    if (isMissingCustomMedia) {
+      triggerRetryMedia();
+      return;
+    }
     const v = videoRef.current;
-    if (v) {
-      if (next) {
-        v.muted = isMuted;
-        v.play().catch(() => {
-          // If unmuted autoplay is blocked, retry muted
-          v.muted = true;
-          setIsMuted(true);
-          v.play().catch(() => {});
-        });
-      } else {
-        v.pause();
+    if (!v) {
+      if (!hasVideoElement) {
+        setIsPlaying((prev) => !prev);
       }
+      return;
+    }
+    if (v.paused || v.ended) {
+      v.muted = isMuted;
+      v.play().catch(() => {
+        // If unmuted playback is blocked, retry muted
+        v.muted = true;
+        setIsMuted(true);
+        v.play().catch(() => {
+          setIsPlaying(false);
+        });
+      });
+    } else {
+      v.pause();
     }
   };
 
@@ -261,6 +307,7 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                   isPlaying={isPlaying}
                   isMuted={isMuted}
                   videoRef={videoRef}
+                  onVideoPlayStateChange={setIsPlaying}
                   onVideoTimeUpdate={(cur, dur) => {
                     setElapsedSec(cur);
                     if (dur && Number.isFinite(dur)) {
@@ -273,13 +320,32 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                   }}
                 />
 
-                {/* Center Play Overlay Button or Cloud Media Loading */}
-                {isLoadingCloudMedia && creative.mediaType === 'Video' ? (
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                {/* Center Play Overlay Button, Cloud Media Loading, or Retry when missing */}
+                {isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady) ? (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40">
                     <div className="px-3.5 py-2 rounded-full bg-black/75 text-white text-[12px] font-medium flex items-center gap-2 shadow">
                       <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                      <span>Loading video...</span>
+                      <span>Loading {creative.mediaType === 'Image' ? 'photo' : 'video'}...</span>
                     </div>
+                  </div>
+                ) : isMissingCustomMedia && mediaAttempted ? (
+                  <div
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/60 px-6 text-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <p className="text-[12.5px] font-medium text-white/95 leading-snug">
+                      {cloudUserUid
+                        ? 'Video not found in cloud yet. Re-upload it in Edit ad or open on the original phone to sync.'
+                        : 'Sign in with Google to load synced videos on this phone.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={triggerRetryMedia}
+                      className="px-3.5 py-1.5 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold flex items-center gap-1.5 shadow"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retry</span>
+                    </button>
                   </div>
                 ) : (
                   !isPlaying &&
@@ -433,6 +499,7 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                 isPlaying={isPlaying}
                 isMuted={isMuted}
                 videoRef={videoRef}
+                onVideoPlayStateChange={setIsPlaying}
                 onVideoTimeUpdate={(cur, dur) => {
                   setElapsedSec(cur);
                   if (dur && Number.isFinite(dur)) setTotalSec(Math.max(1, Math.round(dur)));
@@ -442,6 +509,36 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                   setElapsedSec(0);
                 }}
               />
+
+              {(isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady)) && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none">
+                  <div className="px-3.5 py-2 rounded-full bg-black/75 text-white text-[12px] font-medium flex items-center gap-2 shadow">
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                    <span>Loading {creative.mediaType === 'Image' ? 'photo' : 'video'}...</span>
+                  </div>
+                </div>
+              )}
+
+              {isMissingCustomMedia && mediaAttempted && !isLoadingCloudMedia && cloudAuthReady && (
+                <div
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/60 px-6 text-center z-10"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <p className="text-[12px] font-medium text-white/95 leading-snug">
+                    {cloudUserUid
+                      ? 'Video not found in cloud yet. Re-upload it in Edit ad or open on the original phone to sync.'
+                      : 'Sign in with Google to load synced videos on this phone.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={triggerRetryMedia}
+                    className="px-3.5 py-1.5 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold flex items-center gap-1.5 shadow"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
 
               {/* Story Progress Bar & Header */}
               <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 to-transparent">

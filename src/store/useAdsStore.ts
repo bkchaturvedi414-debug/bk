@@ -16,20 +16,25 @@ import type {
 } from '../types/ads';
 
 import {
-  buildServerSafeWorkspace,
+  clearLocalWorkspaceAndMedia,
+  getLastCloudUid,
+  getSingleMediaFromIDB,
   hydrateMediaFromIndexedDB,
   LIGHT_STORAGE_KEY,
   loadWorkspaceFromIndexedDB,
-  saveMediaBlobToServerAndIDB,
+  MAX_CLOUD_MEDIA_DATAURL_CHARS,
+  saveMediaBlobToIDB,
   saveWorkspaceToIndexedDB,
   saveWorkspaceToLocalStorageSafe,
+  setLastCloudUid,
 } from '../utils/durableStorage';
 import {
+  clearMediaCaches,
   ensureThumbnailForSource,
-  fetchServerThumbnail,
   isImageDataUrlBlack,
 } from '../utils/mediaThumbnail';
 import {
+  clearCloudMediaCaches,
   cloudAddFunds,
   cloudCreateAccount,
   cloudDeleteCampaign,
@@ -42,6 +47,7 @@ import {
   cloudUpdateSessionSelection,
   cloudUpsertAccountFields,
   ensureUserProfileAndSyncAll,
+  formatCloudMediaError,
   loadCloudWorkspace,
 } from '../utils/firestoreSync';
 import {
@@ -340,27 +346,6 @@ function loadInitialWorkspace(): { data: PersistedWorkspace; wasFromStorage: boo
 function persistWorkspaceEverywhere(next: PersistedWorkspace) {
   saveWorkspaceToLocalStorageSafe(next);
   void saveWorkspaceToIndexedDB(next);
-
-  // Deduplicate heavy video/image uploads via /api/media/:id once per unique mediaRefId
-  const seenMediaKeys = new Set<string>();
-  for (const camp of next.campaigns) {
-    const raw = camp.creative?.customMediaDataUrl;
-    if (raw && raw.length >= 20000) {
-      const mediaKey = camp.creative.mediaRefId || camp.id;
-      if (!seenMediaKeys.has(mediaKey)) {
-        seenMediaKeys.add(mediaKey);
-        void saveMediaBlobToServerAndIDB(mediaKey, raw);
-      }
-    }
-  }
-
-  const serverSafe = buildServerSafeWorkspace(next);
-  // Do NOT use keepalive: true — browsers reject keepalive bodies > 64KB
-  fetch('/api/workspace', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(serverSafe),
-  }).catch(() => {});
 }
 
 export function useAdsStore() {
@@ -390,6 +375,14 @@ export function useAdsStore() {
     campaignCreatedAtMap: {},
   });
   const pendingCloudTasksRef = useRef(0);
+  const profileReadyPromiseRef = useRef<Promise<void> | null>(null);
+  const resolveProfileReadyRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     const syncDay = () => {
@@ -448,11 +441,6 @@ export function useAdsStore() {
       setWorkspaceState(nextWs);
       saveWorkspaceToLocalStorageSafe(nextWs);
       void saveWorkspaceToIndexedDB(nextWs);
-      fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildServerSafeWorkspace(nextWs)),
-      }).catch(() => {});
 
       const activeUser = auth.currentUser;
       if (activeUser && activeUser.emailVerified) {
@@ -466,53 +454,9 @@ export function useAdsStore() {
       }
     };
 
-    const onMediaOptimized = (ev: Event) => {
-      const detail = (
-        ev as CustomEvent<{
-          cacheKey?: string;
-          dataUrl?: string;
-        }>
-      ).detail;
-      if (!detail?.cacheKey || !detail.dataUrl) return;
-
-      let changed = false;
-      const nextCampaigns = latestWorkspaceRef.current.campaigns.map((c) => {
-        const key = c.creative?.mediaRefId || c.id;
-        if (key !== detail.cacheKey || c.creative?.customMediaDataUrl === detail.dataUrl) {
-          return c;
-        }
-        changed = true;
-        return {
-          ...c,
-          creative: {
-            ...c.creative,
-            mediaRefId: detail.cacheKey,
-            customMediaDataUrl: detail.dataUrl,
-          },
-        };
-      });
-
-      if (!changed) return;
-
-      const nextWs: PersistedWorkspace = {
-        ...latestWorkspaceRef.current,
-        campaigns: nextCampaigns,
-      };
-      latestWorkspaceRef.current = nextWs;
-      setWorkspaceState(nextWs);
-      void saveWorkspaceToIndexedDB(nextWs);
-
-      const activeUser = auth.currentUser;
-      if (activeUser && activeUser.emailVerified) {
-        void cloudSaveMediaBlob(activeUser.uid, detail.cacheKey, detail.dataUrl).catch(() => {});
-      }
-    };
-
     window.addEventListener('meta-ads-thumb-captured', onThumbCaptured);
-    window.addEventListener('meta-ads-media-optimized', onMediaOptimized);
     return () => {
       window.removeEventListener('meta-ads-thumb-captured', onThumbCaptured);
-      window.removeEventListener('meta-ads-media-optimized', onMediaOptimized);
     };
   }, []);
 
@@ -543,7 +487,7 @@ export function useAdsStore() {
       .catch((err) => {
         pendingCloudTasksRef.current = Math.max(0, pendingCloudTasksRef.current - 1);
         setCloudSyncStatus('error');
-        setCloudError(err instanceof Error ? err.message : 'Cloud sync failed.');
+        setCloudError(formatCloudMediaError(err));
       });
   }, []);
 
@@ -590,11 +534,7 @@ export function useAdsStore() {
     for (const c of brokenOrMissing) {
       const key = c.creative.mediaRefId || c.id;
       if (!uniqueTargets.has(key)) {
-        const src =
-          c.creative.customMediaDataUrl ||
-          (c.creative.mediaRefId
-            ? `/api/media/${encodeURIComponent(c.creative.mediaRefId)}/raw`
-            : c.creative.defaultVideoUrl || '');
+        const src = c.creative.customMediaDataUrl || c.creative.defaultVideoUrl || '';
         if (src) {
           uniqueTargets.set(key, src);
         }
@@ -604,21 +544,6 @@ export function useAdsStore() {
 
     const thumbByKey = new Map<string, { thumbnailDataUrl?: string; durationSeconds?: number }>();
     for (const [key, src] of uniqueTargets.entries()) {
-      const serverFirst = await fetchServerThumbnail(key);
-      if (serverFirst.thumbnailDataUrl && !(await isImageDataUrlBlack(serverFirst.thumbnailDataUrl))) {
-        thumbByKey.set(key, serverFirst);
-        continue;
-      }
-      if (src.startsWith('data:video')) {
-        const uploaded = await saveMediaBlobToServerAndIDB(key, src).catch(() => null);
-        if (uploaded?.thumbnailDataUrl && !(await isImageDataUrlBlack(uploaded.thumbnailDataUrl))) {
-          thumbByKey.set(key, {
-            thumbnailDataUrl: uploaded.thumbnailDataUrl,
-            durationSeconds: uploaded.durationSeconds,
-          });
-          continue;
-        }
-      }
       const thumbUrl = await ensureThumbnailForSource(src, key);
       if (thumbUrl) {
         thumbByKey.set(key, { thumbnailDataUrl: thumbUrl });
@@ -660,11 +585,6 @@ export function useAdsStore() {
     setWorkspaceState(withThumbs);
     saveWorkspaceToLocalStorageSafe(withThumbs);
     void saveWorkspaceToIndexedDB(withThumbs);
-    fetch('/api/workspace', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildServerSafeWorkspace(withThumbs)),
-    }).catch(() => {});
 
     const activeUser = auth.currentUser;
     if (activeUser && activeUser.emailVerified) {
@@ -678,26 +598,17 @@ export function useAdsStore() {
     }
   }, []);
 
-  // Reconcile IndexedDB + server backup on mount (even if localStorage existed) so refresh NEVER drops data
+  // Reconcile IndexedDB with localStorage on mount so refresh never drops local edits or cached media
   useEffect(() => {
     let cancelled = false;
 
     const reconcile = async () => {
-      const [idbRaw, serverRaw] = await Promise.all([
-        loadWorkspaceFromIndexedDB(),
-        fetch('/api/workspace')
-          .then((res) => (res.ok ? res.json() : null))
-          .then((p: { workspace?: Partial<PersistedWorkspace> | null } | null) => p?.workspace || null)
-          .catch(() => null),
-      ]);
-
+      const idbRaw = await loadWorkspaceFromIndexedDB();
       if (cancelled) return;
 
       const candidates: PersistedWorkspace[] = [latestWorkspaceRef.current];
       const idbNorm = idbRaw ? normalizeWorkspace(idbRaw) : null;
-      const serverNorm = serverRaw ? normalizeWorkspace(serverRaw) : null;
       if (idbNorm) candidates.push(idbNorm);
-      if (serverNorm) candidates.push(serverNorm);
 
       const merged = mergeWorkspaces(candidates);
       const hydrated = await hydrateMediaFromIndexedDB(merged);
@@ -711,11 +622,6 @@ export function useAdsStore() {
       setWorkspaceState(hydrated);
       saveWorkspaceToLocalStorageSafe(hydrated);
       void saveWorkspaceToIndexedDB(hydrated);
-      fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildServerSafeWorkspace(hydrated)),
-      }).catch(() => {});
 
       if (!cancelled) {
         await healCampaignThumbnails(hydrated);
@@ -728,22 +634,23 @@ export function useAdsStore() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [healCampaignThumbnails]);
 
   const applyHydratedMediaBlob = useCallback(
     (refId: string, dataUrl: string) => {
       if (!refId || !dataUrl) return;
-      void saveMediaBlobToServerAndIDB(refId, dataUrl);
+      void saveMediaBlobToIDB(refId, dataUrl);
       let changed = false;
       const nextCampaigns = latestWorkspaceRef.current.campaigns.map((c) => {
         const key = c.creative?.mediaRefId || c.id;
-        if (key !== refId || c.creative?.customMediaDataUrl === dataUrl) return c;
+        if (key !== refId && c.id !== refId) return c;
+        if (c.creative?.customMediaDataUrl === dataUrl) return c;
         changed = true;
         return {
           ...c,
           creative: {
             ...c.creative,
-            mediaRefId: refId,
+            mediaRefId: c.creative?.mediaRefId || refId,
             customMediaDataUrl: dataUrl,
           },
         };
@@ -763,7 +670,7 @@ export function useAdsStore() {
   );
 
   const syncCloudMediaForWorkspace = useCallback(
-    async (uid: string, ws: PersistedWorkspace, isCancelled: () => boolean) => {
+    async (uid: string, ws: PersistedWorkspace, isCancelled: () => boolean): Promise<string | null> => {
       const toUpload = new Map<string, string>();
       const toDownload = new Set<string>();
 
@@ -788,41 +695,38 @@ export function useAdsStore() {
 
       // Upload sequentially so mobile 4G+ connections do not stall with competing multi-megabyte chunk streams
       for (const [refId, rawDataUrl] of toUpload.entries()) {
-        if (isCancelled()) return;
+        if (isCancelled()) return null;
+        if (!rawDataUrl.startsWith('data:') || rawDataUrl.length > MAX_CLOUD_MEDIA_DATAURL_CHARS) {
+          continue;
+        }
         try {
-          let payloadToUpload = rawDataUrl;
-          if (payloadToUpload.startsWith('data:video') && payloadToUpload.length > 25000000) {
-            const optimized = await saveMediaBlobToServerAndIDB(refId, payloadToUpload).catch(
-              () => null
-            );
-            if (optimized?.optimizedDataUrl) {
-              payloadToUpload = optimized.optimizedDataUrl;
-            }
-          }
-          await cloudSaveMediaBlob(uid, refId, payloadToUpload);
+          await cloudSaveMediaBlob(uid, refId, rawDataUrl);
         } catch (err) {
-          mediaSyncError = err instanceof Error ? err.message : 'Unable to upload video to cloud.';
+          mediaSyncError = formatCloudMediaError(err);
         }
       }
 
       for (const refId of toDownload) {
-        if (isCancelled()) return;
+        if (isCancelled()) return null;
         try {
-          let dataUrl = await cloudLoadMediaBlob(uid, refId);
-          if (!dataUrl) {
-            try {
-              const serverRes = await fetch(`/api/media/${encodeURIComponent(refId)}`);
-              if (serverRes.ok) {
-                const payload = (await serverRes.json()) as { dataUrl?: string };
-                if (payload?.dataUrl?.startsWith('data:')) {
-                  dataUrl = payload.dataUrl;
-                  void cloudSaveMediaBlob(uid, refId, dataUrl).catch(() => {});
+          const localCached = await getSingleMediaFromIDB(refId);
+          if (localCached) {
+            if (!isCancelled()) {
+              applyHydratedMediaBlob(refId, localCached);
+              if (
+                localCached.startsWith('data:') &&
+                localCached.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
+              ) {
+                try {
+                  await cloudSaveMediaBlob(uid, refId, localCached);
+                } catch (err) {
+                  mediaSyncError = formatCloudMediaError(err);
                 }
               }
-            } catch {
-              // Ignore server fallback errors
             }
+            continue;
           }
+          const dataUrl = await cloudLoadMediaBlob(uid, refId);
           if (!isCancelled() && dataUrl) {
             applyHydratedMediaBlob(refId, dataUrl);
           }
@@ -834,62 +738,113 @@ export function useAdsStore() {
       if (mediaSyncError && !isCancelled()) {
         setCloudError(mediaSyncError);
       }
+      return mediaSyncError;
     },
     [applyHydratedMediaBlob]
   );
 
   const ensureCampaignMediaLoaded = useCallback(
-    async (campaign: Campaign): Promise<void> => {
-      if (campaign.creative?.customMediaDataUrl) return;
-      const refId = campaign.creative?.mediaRefId || campaign.id;
-      if (!refId) return;
+    async (campaign: Campaign): Promise<boolean> => {
+      if (campaign.creative?.customMediaDataUrl) return true;
+      const primaryRefId = campaign.creative?.mediaRefId;
+      const candidateIds = Array.from(
+        new Set([primaryRefId, campaign.id].filter((id): id is string => Boolean(id)))
+      );
+      if (candidateIds.length === 0) return false;
 
       const activeUser = auth.currentUser;
 
-      try {
-        const idbHydrated = await hydrateMediaFromIndexedDB(latestWorkspaceRef.current);
-        const foundInIdb = idbHydrated.campaigns.find(
-          (c) => (c.creative?.mediaRefId || c.id) === refId && c.creative?.customMediaDataUrl
-        );
-        if (foundInIdb?.creative?.customMediaDataUrl) {
-          applyHydratedMediaBlob(refId, foundInIdb.creative.customMediaDataUrl);
-          if (activeUser && activeUser.emailVerified) {
-            void cloudSaveMediaBlob(activeUser.uid, refId, foundInIdb.creative.customMediaDataUrl).catch(() => {});
-          }
-          return;
-        }
-      } catch {
-        // Continue to server/cloud
+      // 1. Check in-memory workspace state (in case a sibling ad set or background sync already hydrated it)
+      const inMemory = latestWorkspaceRef.current.campaigns.find(
+        (c) =>
+          Boolean(c.creative?.customMediaDataUrl) &&
+          (candidateIds.includes(c.creative?.mediaRefId || '') || candidateIds.includes(c.id))
+      );
+      if (inMemory?.creative?.customMediaDataUrl) {
+        applyHydratedMediaBlob(primaryRefId || campaign.id, inMemory.creative.customMediaDataUrl);
+        return true;
       }
 
-      try {
-        const serverRes = await fetch(`/api/media/${encodeURIComponent(refId)}`);
-        if (serverRes.ok) {
-          const payload = (await serverRes.json()) as { dataUrl?: string };
-          if (payload?.dataUrl) {
-            applyHydratedMediaBlob(refId, payload.dataUrl);
-            if (activeUser && activeUser.emailVerified) {
-              void cloudSaveMediaBlob(activeUser.uid, refId, payload.dataUrl).catch(() => {});
-            }
-            return;
+      // 2. Fast single-key IndexedDB lookup
+      for (const refId of candidateIds) {
+        const localDataUrl = await getSingleMediaFromIDB(refId).catch(() => null);
+        if (localDataUrl) {
+          applyHydratedMediaBlob(refId, localDataUrl);
+          if (
+            activeUser &&
+            activeUser.emailVerified &&
+            localDataUrl.startsWith('data:') &&
+            localDataUrl.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
+          ) {
+            void cloudSaveMediaBlob(activeUser.uid, refId, localDataUrl).catch(() => {});
           }
+          return true;
         }
-      } catch {
-        // Fallback to cloud
       }
 
+      // 3. Per-user Firebase Firestore cloud media download
       if (activeUser && activeUser.emailVerified) {
-        try {
-          const cloudDataUrl = await cloudLoadMediaBlob(activeUser.uid, refId);
-          if (cloudDataUrl) {
-            applyHydratedMediaBlob(refId, cloudDataUrl);
+        for (const refId of candidateIds) {
+          try {
+            const cloudDataUrl = await cloudLoadMediaBlob(activeUser.uid, refId);
+            if (cloudDataUrl) {
+              applyHydratedMediaBlob(refId, cloudDataUrl);
+              return true;
+            }
+          } catch {
+            // Try next candidate or let user retry
           }
-        } catch {
-          // Ignore cloud read error
         }
       }
+
+      return false;
     },
     [applyHydratedMediaBlob]
+  );
+
+  const uploadMediaToCloud = useCallback(
+    async (
+      mediaId: string,
+      dataUrl: string,
+      onProgress?: (pct: number) => void,
+      options?: { isFresh?: boolean }
+    ): Promise<{ ok: true; localOnly?: boolean } | { ok: false; error: string }> => {
+      if (!dataUrl || !dataUrl.startsWith('data:')) {
+        onProgress?.(100);
+        return { ok: true, localOnly: true };
+      }
+      await saveMediaBlobToIDB(mediaId, dataUrl);
+      if (dataUrl.length > MAX_CLOUD_MEDIA_DATAURL_CHARS) {
+        return {
+          ok: false,
+          error:
+            'Video 22 MB cloud sync limit se bada hai. Ye is phone par safe hai; doosre phones me sync karne ke liye 22 MB se chhota video chunein.',
+        };
+      }
+      const activeUser = auth.currentUser;
+      if (!activeUser || !activeUser.emailVerified) {
+        onProgress?.(100);
+        return { ok: true, localOnly: true };
+      }
+      if (!cloudMetaRef.current.profileCreatedAt && profileReadyPromiseRef.current) {
+        await Promise.race([
+          profileReadyPromiseRef.current,
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 5000);
+          }),
+        ]);
+      }
+      try {
+        await cloudSaveMediaBlob(activeUser.uid, mediaId, dataUrl, onProgress, options);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatCloudMediaError(err);
+        setCloudError(msg);
+        setCloudSyncStatus('error');
+        return { ok: false, error: msg };
+      }
+    },
+    []
   );
 
   const performCloudMergeAndSync = useCallback(
@@ -897,6 +852,19 @@ export function useAdsStore() {
       user: { uid: string; email: string; displayName: string },
       isCancelled: () => boolean
     ) => {
+      // Never mix a previous Google user's local workspace/media into a different user's cloud account
+      const prevCloudUid = getLastCloudUid();
+      const switchedUser = Boolean(prevCloudUid && prevCloudUid !== user.uid);
+      if (switchedUser) {
+        await clearLocalWorkspaceAndMedia();
+        clearMediaCaches();
+        clearCloudMediaCaches();
+        const freshSeed = createSeedWorkspace();
+        latestWorkspaceRef.current = freshSeed;
+        setWorkspaceState(freshSeed);
+      }
+      setLastCloudUid(user.uid);
+
       const startedLocalUpdatedAt = latestWorkspaceRef.current.updatedAt;
       const cloud = await loadCloudWorkspace(user.uid);
       if (isCancelled()) return;
@@ -906,8 +874,12 @@ export function useAdsStore() {
         accountCreatedAtMap: { ...cloud.accountCreatedAtMap },
         campaignCreatedAtMap: { ...cloud.campaignCreatedAtMap },
       };
+      if (cloud.profileCreatedAt) {
+        resolveProfileReadyRef.current?.();
+        resolveProfileReadyRef.current = null;
+      }
 
-      const local = latestWorkspaceRef.current;
+      const local = switchedUser ? createSeedWorkspace() : latestWorkspaceRef.current;
 
       if (cloud.accounts.length === 0) {
         await ensureUserProfileAndSyncAll({
@@ -923,14 +895,18 @@ export function useAdsStore() {
           hasExistingProfile: Boolean(cloud.profileCreatedAt),
           existingProfileCreatedAt: cloud.profileCreatedAt,
         });
+        cloudMetaRef.current.profileCreatedAt = cloudMetaRef.current.profileCreatedAt || true;
+        resolveProfileReadyRef.current?.();
+        resolveProfileReadyRef.current = null;
+        let mediaErr: string | null = null;
         if (!isCancelled()) {
-          await syncCloudMediaForWorkspace(user.uid, local, isCancelled);
+          mediaErr = await syncCloudMediaForWorkspace(user.uid, local, isCancelled);
         }
         if (!isCancelled()) {
           await healCampaignThumbnails(latestWorkspaceRef.current);
         }
         if (!isCancelled()) {
-          setCloudSyncStatus('synced');
+          setCloudSyncStatus(mediaErr ? 'error' : 'synced');
         }
         return;
       }
@@ -1143,11 +1119,6 @@ export function useAdsStore() {
       setWorkspaceState(finalMergedState);
       saveWorkspaceToLocalStorageSafe(finalMergedState);
       void saveWorkspaceToIndexedDB(finalMergedState);
-      fetch('/api/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildServerSafeWorkspace(finalMergedState)),
-      }).catch(() => {});
 
       const needsCloudWrite =
         extraAccounts.length > 0 ||
@@ -1171,7 +1142,10 @@ export function useAdsStore() {
           hasExistingProfile: Boolean(cloud.profileCreatedAt),
           existingProfileCreatedAt: cloud.profileCreatedAt,
         });
+        cloudMetaRef.current.profileCreatedAt = cloudMetaRef.current.profileCreatedAt || true;
       }
+      resolveProfileReadyRef.current?.();
+      resolveProfileReadyRef.current = null;
 
       if (healedCloudCampaignsToWrite.length > 0) {
         await Promise.all(
@@ -1185,8 +1159,9 @@ export function useAdsStore() {
         );
       }
 
+      let mediaErr: string | null = null;
       if (!isCancelled()) {
-        await syncCloudMediaForWorkspace(user.uid, hydratedMerged, isCancelled);
+        mediaErr = await syncCloudMediaForWorkspace(user.uid, finalMergedState, isCancelled);
       }
 
       if (!isCancelled()) {
@@ -1194,7 +1169,7 @@ export function useAdsStore() {
       }
 
       if (!isCancelled()) {
-        setCloudSyncStatus('synced');
+        setCloudSyncStatus(mediaErr ? 'error' : 'synced');
       }
     },
     [healCampaignThumbnails, syncCloudMediaForWorkspace]
@@ -1207,6 +1182,9 @@ export function useAdsStore() {
       if (cancelled) return;
 
       if (!user || !user.emailVerified) {
+        resolveProfileReadyRef.current?.();
+        resolveProfileReadyRef.current = null;
+        profileReadyPromiseRef.current = null;
         setCloudUser(null);
         setCloudSyncStatus('idle');
         setCloudError(null);
@@ -1219,6 +1197,9 @@ export function useAdsStore() {
         email: user.email || '',
         displayName: user.displayName || user.email || 'Cloud User',
       };
+      profileReadyPromiseRef.current = new Promise<void>((resolve) => {
+        resolveProfileReadyRef.current = resolve;
+      });
       setCloudUser(userSummary);
       setCloudSyncStatus('syncing');
       setCloudError(null);
@@ -1234,8 +1215,11 @@ export function useAdsStore() {
         } catch (err) {
           if (!cancelled) {
             setCloudSyncStatus('error');
-            setCloudError(err instanceof Error ? err.message : 'Unable to sync with cloud.');
+            setCloudError(formatCloudMediaError(err));
           }
+        } finally {
+          resolveProfileReadyRef.current?.();
+          resolveProfileReadyRef.current = null;
         }
       };
 
@@ -1285,12 +1269,17 @@ export function useAdsStore() {
       await signInWithPopup(auth, googleProvider);
       return { ok: true };
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message.includes('popup-closed-by-user')
-          ? 'Google sign-in popup was closed.'
-          : err instanceof Error
-            ? err.message
-            : 'Unable to sign in with Google.';
+      const rawMsg = err instanceof Error ? err.message : '';
+      let msg = 'Unable to sign in with Google.';
+      if (rawMsg.includes('popup-closed-by-user')) {
+        msg = 'Google sign-in popup was closed.';
+      } else if (rawMsg.includes('popup-blocked') || rawMsg.includes('cancelled-popup-request')) {
+        msg = 'Popup was blocked by your browser. Please allow popups for this site and tap Sign in again.';
+      } else if (rawMsg.includes('unauthorized-domain')) {
+        msg = 'This domain is not authorized in Firebase Authentication settings yet.';
+      } else if (rawMsg) {
+        msg = rawMsg;
+      }
       setCloudError(msg);
       return { ok: false, error: msg };
     }
@@ -1299,28 +1288,30 @@ export function useAdsStore() {
   const disconnectGoogleCloud = useCallback(async () => {
     try {
       await signOut(auth);
+      await clearLocalWorkspaceAndMedia();
+      setLastCloudUid(null);
+      clearMediaCaches();
+      clearCloudMediaCaches();
+      cloudMetaRef.current = {
+        profileCreatedAt: null,
+        accountCreatedAtMap: {},
+        campaignCreatedAtMap: {},
+      };
+      const freshSeed = createSeedWorkspace();
+      latestWorkspaceRef.current = freshSeed;
+      setWorkspaceState(freshSeed);
       setCloudError(null);
+      setCloudSyncStatus('idle');
     } catch (err) {
       setCloudError(err instanceof Error ? err.message : 'Sign out failed.');
     }
   }, []);
 
-  // Flush latest state via sendBeacon if user refreshes or closes tab immediately after editing
+  // Flush latest state to localStorage if user refreshes or closes tab immediately after editing
   useEffect(() => {
     const flushOnUnload = () => {
       if (!hasHydratedRef.current && !hasUserMutatedRef.current) return;
       saveWorkspaceToLocalStorageSafe(latestWorkspaceRef.current);
-      if (typeof navigator.sendBeacon === 'function') {
-        try {
-          const compact = buildServerSafeWorkspace(latestWorkspaceRef.current);
-          const blob = new Blob([JSON.stringify(compact)], {
-            type: 'application/json',
-          });
-          navigator.sendBeacon('/api/workspace', blob);
-        } catch {
-          // Ignore beacon errors
-        }
-      }
     };
     window.addEventListener('pagehide', flushOnUnload);
     window.addEventListener('beforeunload', flushOnUnload);
@@ -1713,6 +1704,7 @@ export function useAdsStore() {
       durationSeconds?: number;
       mediaFilename?: string;
       mediaRefId?: string;
+      mediaType?: 'Image' | 'Video';
     }) => {
       const round2 = (n: number) => Math.round(n * 100) / 100;
       const zeroSnapshot: CampaignMetricSnapshot = {
@@ -1754,7 +1746,9 @@ export function useAdsStore() {
       const customTxDateISO = cleanTimeHHMM ? `${iso}T${cleanTimeHHMM.replace(':', '-')}` : iso;
       const readableStart = formatReadableDateFromISO(iso);
       const shortStart = formatShortDateFromISO(iso);
-      const isImage = input.customMediaDataUrl?.startsWith('data:image');
+      const isImage = input.mediaType
+        ? input.mediaType === 'Image'
+        : Boolean(input.customMediaDataUrl?.startsWith('data:image'));
       const baseName = input.name.trim() || 'Untitled campaign';
       const baseAdSetName = input.adSetName.trim() || baseName;
       const baseStamp = Date.now();
@@ -1762,7 +1756,7 @@ export function useAdsStore() {
         input.mediaRefId || (input.customMediaDataUrl ? `media-${baseStamp}` : undefined);
 
       if (sharedMediaRefId && input.customMediaDataUrl) {
-        void saveMediaBlobToServerAndIDB(sharedMediaRefId, input.customMediaDataUrl);
+        void saveMediaBlobToIDB(sharedMediaRefId, input.customMediaDataUrl);
       }
 
       const resolvedUrl = input.destinationUrl.trim() || 'https://t.me/+example';
@@ -2049,7 +2043,12 @@ export function useAdsStore() {
             transactions: generatedTxs,
             updatedAccount: updatedAcc,
           });
-          if (sharedMediaRefId && input.customMediaDataUrl) {
+          if (
+            sharedMediaRefId &&
+            input.customMediaDataUrl &&
+            input.customMediaDataUrl.startsWith('data:') &&
+            input.customMediaDataUrl.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
+          ) {
             await cloudSaveMediaBlob(activeUid, sharedMediaRefId, input.customMediaDataUrl);
           }
           const latestCamps = latestWorkspaceRef.current.campaigns;
@@ -2237,7 +2236,12 @@ export function useAdsStore() {
           transactions: paidTx ? [paidTx] : [],
           updatedAccount: updatedAcc,
         });
-        if (sharedMediaRefId && input.customMediaDataUrl) {
+        if (
+          sharedMediaRefId &&
+          input.customMediaDataUrl &&
+          input.customMediaDataUrl.startsWith('data:') &&
+          input.customMediaDataUrl.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
+        ) {
           await cloudSaveMediaBlob(activeUid, sharedMediaRefId, input.customMediaDataUrl);
         }
         const latestCamps = latestWorkspaceRef.current.campaigns;
@@ -2283,7 +2287,7 @@ export function useAdsStore() {
       const updated = latestWorkspaceRef.current.campaigns.find((c) => c.id === campaignId);
       if (updated) {
         if (updated.creative?.customMediaDataUrl && updated.creative?.mediaRefId) {
-          void saveMediaBlobToServerAndIDB(
+          void saveMediaBlobToIDB(
             updated.creative.mediaRefId,
             updated.creative.customMediaDataUrl
           );
@@ -2295,7 +2299,12 @@ export function useAdsStore() {
             updated,
             cloudMetaRef.current.campaignCreatedAtMap[campaignId]
           );
-          if (updated.creative?.customMediaDataUrl && updated.creative?.mediaRefId) {
+          if (
+            updated.creative?.customMediaDataUrl &&
+            updated.creative?.mediaRefId &&
+            updated.creative.customMediaDataUrl.startsWith('data:') &&
+            updated.creative.customMediaDataUrl.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
+          ) {
             await cloudSaveMediaBlob(
               activeUid,
               updated.creative.mediaRefId,
@@ -2699,6 +2708,7 @@ export function useAdsStore() {
     markNotificationsRead,
     getUnreadBadgeCount,
     ensureCampaignMediaLoaded,
+    uploadMediaToCloud,
     resetTestWorkspace,
   };
 }

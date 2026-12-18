@@ -1,10 +1,15 @@
 const objectUrlCache = new Map<string, string>();
+const trackedStandaloneUrls = new Set<string>();
 const thumbnailCache = new Map<string, string>();
 const pendingCaptures = new Map<string, Promise<string | undefined>>();
 const verifiedThumbCache = new Map<string, boolean>();
 
 function thumbKey(dataUrl: string): string {
   return `${dataUrl.length}:${dataUrl.slice(0, 64)}:${dataUrl.slice(-32)}`;
+}
+
+function dataUrlCacheKey(dataUrl: string): string {
+  return `${dataUrl.length}:${dataUrl.slice(0, 96)}:${dataUrl.slice(-48)}`;
 }
 
 export function isThumbKnownBroken(dataUrl?: string): boolean {
@@ -100,18 +105,154 @@ export async function isImageDataUrlBlack(dataUrl?: string): Promise<boolean> {
   return isBlack;
 }
 
-export function getPlayableMediaUrl(dataUrlOrPath: string): string {
+export function registerPlayableMediaUrl(dataUrl: string, blobUrl: string): void {
+  if (!dataUrl || !blobUrl || !dataUrl.startsWith('data:')) return;
+  const fp = dataUrlCacheKey(dataUrl);
+  objectUrlCache.set(fp, blobUrl);
+  objectUrlCache.set(`v:${fp}`, blobUrl);
+}
+
+export function registerTrackedObjectUrl(blobUrl: string): string {
+  if (blobUrl && blobUrl.startsWith('blob:')) {
+    trackedStandaloneUrls.add(blobUrl);
+  }
+  return blobUrl;
+}
+
+export function clearMediaCaches(): void {
+  const uniqueUrls = new Set<string>([...objectUrlCache.values(), ...trackedStandaloneUrls.values()]);
+  for (const url of uniqueUrls) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+  objectUrlCache.clear();
+  trackedStandaloneUrls.clear();
+  thumbnailCache.clear();
+  pendingCaptures.clear();
+  verifiedThumbCache.clear();
+}
+
+export function blobToDataUrl(blob: Blob, timeoutMs = 15000): Promise<string | null> {
+  if (typeof FileReader === 'undefined' || !blob || blob.size <= 0) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const reader = new FileReader();
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      if (typeof window !== 'undefined') window.clearTimeout(timer);
+      resolve(val);
+    };
+    const timer =
+      typeof window !== 'undefined'
+        ? window.setTimeout(() => {
+            try {
+              reader.abort();
+            } catch {
+              // Ignore abort errors
+            }
+            finish(null);
+          }, timeoutMs)
+        : 0;
+    reader.onload = () => {
+      finish(
+        typeof reader.result === 'string' && reader.result.startsWith('data:')
+          ? reader.result
+          : null
+      );
+    };
+    reader.onerror = () => finish(null);
+    reader.onabort = () => finish(null);
+    try {
+      reader.readAsDataURL(blob);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+export async function detectFileMediaKind(file: File): Promise<'video' | 'image' | 'unknown'> {
+  const mime = (file.type || '').trim().toLowerCase();
+  if (mime === 'image/svg+xml' || /\.svg$/i.test(file.name)) return 'unknown';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('image/')) return 'image';
+
+  if (/\.(mp4|mov|webm|m4v|3gp|3g2|mkv|avi|mpeg|mpg|mts|ts|hevc|ogv)$/i.test(file.name)) {
+    return 'video';
+  }
+  if (/\.(jpg|jpeg|png|webp|gif|avif|bmp|heic|heif)$/i.test(file.name)) {
+    return 'image';
+  }
+
+  // Fallback for Android content:// pickers that omit both file.type and extension
+  try {
+    const buf = await file.slice(0, 16).arrayBuffer();
+    const b = new Uint8Array(buf);
+    if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image';
+    if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+      return 'image';
+    }
+    if (b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
+      return 'image';
+    }
+    if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) return 'image';
+    if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
+      return 'video';
+    }
+    if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) {
+      const fourcc = String.fromCharCode(b[8], b[9], b[10], b[11]);
+      if (fourcc === 'WEBP') return 'image';
+      if (fourcc === 'AVI ') return 'video';
+    }
+    if (b.length >= 12 && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
+      const brand = String.fromCharCode(b[8], b[9], b[10], b[11]).toLowerCase();
+      if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'avif', 'avis'].includes(brand)) {
+        return brand.startsWith('hev') ? 'video' : 'image';
+      }
+      return 'video';
+    }
+  } catch {
+    // Ignore slice errors
+  }
+  return 'unknown';
+}
+
+export function normalizeMediaDataUrl(dataUrl: string, isVideoHint: boolean): string {
+  if (!dataUrl || !dataUrl.startsWith('data:')) return dataUrl;
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl;
+  const header = dataUrl.slice(5, commaIdx);
+  const mimeType = (header.split(';')[0] || '').trim().toLowerCase();
+  if (!mimeType || mimeType === 'application/octet-stream') {
+    const rest = header.includes(';') ? header.slice(header.indexOf(';')) : ';base64';
+    const nextMime = isVideoHint ? 'video/mp4' : 'image/jpeg';
+    return `data:${nextMime}${rest}${dataUrl.slice(commaIdx)}`;
+  }
+  return dataUrl;
+}
+
+export function getPlayableMediaUrl(dataUrlOrPath: string, isVideoHint = false): string {
   if (!dataUrlOrPath || !dataUrlOrPath.startsWith('data:')) {
     return dataUrlOrPath;
   }
-  const existing = objectUrlCache.get(dataUrlOrPath);
+  const fp = dataUrlCacheKey(dataUrlOrPath);
+  const cacheKey = isVideoHint ? `v:${fp}` : fp;
+  const existing = objectUrlCache.get(cacheKey);
   if (existing) return existing;
 
   try {
     const commaIdx = dataUrlOrPath.indexOf(',');
     if (commaIdx === -1) return dataUrlOrPath;
     const header = dataUrlOrPath.slice(5, commaIdx);
-    const mimeType = header.split(';')[0] || 'application/octet-stream';
+    let mimeType = (header.split(';')[0] || '').trim().toLowerCase() || 'application/octet-stream';
+    if (isVideoHint && (!mimeType || mimeType === 'application/octet-stream')) {
+      mimeType = 'video/mp4';
+    }
     const isBase64 = header.includes('base64');
     const rawData = dataUrlOrPath.slice(commaIdx + 1);
 
@@ -129,7 +270,8 @@ export function getPlayableMediaUrl(dataUrlOrPath: string): string {
 
     const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
     const url = URL.createObjectURL(blob);
-    objectUrlCache.set(dataUrlOrPath, url);
+    objectUrlCache.set(fp, url);
+    objectUrlCache.set(`v:${fp}`, url);
     return url;
   } catch {
     return dataUrlOrPath;
@@ -273,7 +415,8 @@ export function isFirefoxAndroidBrowser(): boolean {
 
 export async function captureThumbnailAndDuration(
   mediaSource: string,
-  cacheKey?: string
+  cacheKey?: string,
+  isImageHint = false
 ): Promise<{ thumbnailDataUrl?: string; durationSeconds?: number }> {
   if (!mediaSource || typeof document === 'undefined') return {};
 
@@ -287,8 +430,16 @@ export async function captureThumbnailAndDuration(
     return { thumbnailDataUrl: cached };
   }
 
-  if (mediaSource.startsWith('data:image')) {
+  if (mediaSource.startsWith('data:image') || (isImageHint && mediaSource.startsWith('blob:'))) {
     const thumb = await new Promise<string | undefined>((resolve) => {
+      let done = false;
+      const finish = (val: string | undefined) => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        resolve(val);
+      };
+      const timer = window.setTimeout(() => finish(undefined), 3000);
       const img = new Image();
       img.onload = () => {
         try {
@@ -297,12 +448,12 @@ export async function captureThumbnailAndDuration(
             thumbnailCache.set(effectiveKey, encoded.dataUrl);
             verifiedThumbCache.set(thumbKey(encoded.dataUrl), !encoded.isBlack);
           }
-          resolve(encoded.dataUrl);
+          finish(encoded.dataUrl);
         } catch {
-          resolve(undefined);
+          finish(undefined);
         }
       };
-      img.onerror = () => resolve(undefined);
+      img.onerror = () => finish(undefined);
       img.src = mediaSource;
     });
     return { thumbnailDataUrl: thumb };
@@ -466,37 +617,11 @@ export async function captureThumbnailAndDuration(
   });
 }
 
-export async function fetchServerThumbnail(
-  mediaId: string
-): Promise<{ thumbnailDataUrl?: string; durationSeconds?: number }> {
-  if (!mediaId || typeof window === 'undefined') return {};
-  const cleanId = mediaId.replace(/[^a-zA-Z0-9_-]/g, '');
-  if (!cleanId) return {};
-  try {
-    const res = await fetch(`/api/media/${encodeURIComponent(cleanId)}/thumb`);
-    if (!res.ok) return {};
-    const data = (await res.json()) as {
-      ok?: boolean;
-      thumbnailDataUrl?: string;
-      durationSeconds?: number;
-    };
-    if (data?.thumbnailDataUrl?.startsWith('data:image')) {
-      emitCapturedThumbnail(mediaId, data.thumbnailDataUrl, data.durationSeconds);
-      return {
-        thumbnailDataUrl: data.thumbnailDataUrl,
-        durationSeconds: data.durationSeconds,
-      };
-    }
-  } catch {
-    // Non-fatal server thumb fallback
-  }
-  return {};
-}
-
 export function ensureThumbnailForSource(
   mediaSource: string,
   cacheKey: string
 ): Promise<string | undefined> {
+  if (!mediaSource) return Promise.resolve(undefined);
   const existing = thumbnailCache.get(cacheKey);
   if (existing && !isThumbKnownBroken(existing)) return Promise.resolve(existing);
 
@@ -504,24 +629,10 @@ export function ensureThumbnailForSource(
   if (pending) return pending;
 
   const task = (async () => {
-    if (cacheKey && (mediaSource.startsWith('/api/media/') || mediaSource.startsWith('data:video'))) {
-      const serverFirst = await fetchServerThumbnail(cacheKey);
-      if (serverFirst.thumbnailDataUrl && !(await isImageDataUrlBlack(serverFirst.thumbnailDataUrl))) {
-        return serverFirst.thumbnailDataUrl;
-      }
-    }
-
     const res = await captureThumbnailAndDuration(mediaSource, cacheKey);
     if (res.thumbnailDataUrl && !(await isImageDataUrlBlack(res.thumbnailDataUrl))) {
       emitCapturedThumbnail(cacheKey, res.thumbnailDataUrl, res.durationSeconds);
       return res.thumbnailDataUrl;
-    }
-
-    if (cacheKey) {
-      const serverFallback = await fetchServerThumbnail(cacheKey);
-      if (serverFallback.thumbnailDataUrl) {
-        return serverFallback.thumbnailDataUrl;
-      }
     }
     return undefined;
   })().finally(() => {

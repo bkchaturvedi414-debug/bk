@@ -1,10 +1,260 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+
+export type BatteryIconStyle = 'classic' | 'vertical' | 'ios_pill' | 'miui_inside';
+
+export const StatusBatteryIcon: React.FC<{
+  pct: number;
+  charging?: boolean;
+  styleVariant: BatteryIconStyle;
+  size?: 'bar' | 'preview';
+}> = ({ pct, charging = false, styleVariant, size = 'bar' }) => {
+  const safeId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const clamped = Math.max(1, Math.min(100, Math.round(pct)));
+  const isLow = clamped <= 15 && !charging;
+  const fillColor = charging ? '#1e8e3e' : isLow ? '#d93025' : '#1c1e21';
+  const isPreview = size === 'preview';
+
+  if (styleVariant === 'vertical') {
+    const innerH = 14.2;
+    const fillH = Math.max(2, (innerH * clamped) / 100);
+    const fillY = 4 + (innerH - fillH);
+    return (
+      <div className={`flex items-center shrink-0 ${isPreview ? 'gap-1.5' : 'gap-[0.25rem]'}`}>
+        <span
+          className={`font-semibold tabular-nums leading-none text-current ${
+            isPreview ? 'text-[13.5px]' : 'text-[0.75rem]'
+          }`}
+        >
+          {clamped}%
+        </span>
+        <svg
+          viewBox="0 0 13 20"
+          fill="none"
+          aria-label={`Battery ${clamped}%`}
+          className={isPreview ? 'w-[14px] h-[22px] shrink-0' : 'w-[0.71875rem] h-[1.125rem] shrink-0'}
+        >
+          <rect x="4" y="0.6" width="5" height="2" rx="0.8" fill="currentColor" fillOpacity="0.85" />
+          <rect
+            x="1.25"
+            y="2.75"
+            width="10.5"
+            height="16.5"
+            rx="2.1"
+            stroke="currentColor"
+            strokeWidth="1.45"
+            strokeOpacity="0.88"
+          />
+          {!charging && (
+            <rect
+              x="2.6"
+              y={fillY}
+              width="7.8"
+              height={fillH}
+              rx="1"
+              fill={fillColor}
+            />
+          )}
+          {charging && (
+            <>
+              <rect
+                x="2.6"
+                y={fillY}
+                width="7.8"
+                height={fillH}
+                rx="1"
+                fill="#1e8e3e"
+                fillOpacity="0.28"
+              />
+              <path
+                d="M7.3 5.7 4.2 11h2.2l-.7 4.3 3.2-5.4H6.7l.6-4.2Z"
+                fill="#1e8e3e"
+              />
+            </>
+          )}
+        </svg>
+      </div>
+    );
+  }
+
+  if (styleVariant === 'ios_pill') {
+    const bodyW = 24;
+    const fillW = Math.max(4, (bodyW * clamped) / 100);
+    const clipId = `bat-pill-${safeId}`;
+    return (
+      <svg
+        viewBox="0 0 28 14"
+        fill="none"
+        aria-label={`Battery ${clamped}%`}
+        className={isPreview ? 'w-[38px] h-[19px] shrink-0' : 'w-[1.75rem] h-[0.875rem] shrink-0'}
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <rect x="0.5" y="0.75" width={fillW} height="12.5" rx="3.4" />
+          </clipPath>
+        </defs>
+        <rect
+          x="0.5"
+          y="0.75"
+          width={bodyW}
+          height="12.5"
+          rx="3.4"
+          fill="currentColor"
+          fillOpacity="0.22"
+        />
+        <rect
+          x="0.5"
+          y="0.75"
+          width={fillW}
+          height="12.5"
+          rx="3.4"
+          fill={fillColor}
+        />
+        <path
+          d="M25.6 4.7a1.55 1.55 0 0 1 0 4.6v-4.6Z"
+          fill="currentColor"
+          fillOpacity="0.55"
+        />
+        <text
+          x="12.5"
+          y="9.9"
+          textAnchor="middle"
+          fill="currentColor"
+          fontSize={clamped >= 100 ? '7.6' : '8.4'}
+          fontWeight="800"
+          fontFamily="inherit"
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {clamped}
+        </text>
+        <text
+          x="12.5"
+          y="9.9"
+          textAnchor="middle"
+          fill="#ffffff"
+          fontSize={clamped >= 100 ? '7.6' : '8.4'}
+          fontWeight="800"
+          fontFamily="inherit"
+          clipPath={`url(#${clipId})`}
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        >
+          {clamped}
+        </text>
+      </svg>
+    );
+  }
+
+  if (styleVariant === 'miui_inside') {
+    const strokeCol = charging ? '#1e8e3e' : isLow ? '#d93025' : 'currentColor';
+    return (
+      <div className={`flex items-center shrink-0 ${isPreview ? 'gap-0.5' : 'gap-[0.125rem]'}`}>
+        <svg
+          viewBox="0 0 28 14"
+          fill="none"
+          aria-label={`Battery ${clamped}%`}
+          className={isPreview ? 'w-[38px] h-[19px] shrink-0' : 'w-[1.75rem] h-[0.875rem] shrink-0'}
+        >
+          <rect
+            x="0.9"
+            y="1.2"
+            width="23.2"
+            height="11.6"
+            rx="2.4"
+            stroke={strokeCol}
+            strokeWidth="1.45"
+            strokeOpacity={charging || isLow ? '1' : '0.88'}
+          />
+          <rect
+            x="25.1"
+            y="4.6"
+            width="2"
+            height="4.8"
+            rx="0.8"
+            fill={strokeCol}
+            fillOpacity={charging || isLow ? '1' : '0.85'}
+          />
+          <text
+            x="12.5"
+            y="9.9"
+            textAnchor="middle"
+            fill={charging || isLow ? strokeCol : 'currentColor'}
+            fontSize={clamped >= 100 ? '7.5' : '8.3'}
+            fontWeight="700"
+            fontFamily="inherit"
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {clamped}
+          </text>
+        </svg>
+        {charging && (
+          <svg
+            viewBox="0 0 10 14"
+            fill="#1e8e3e"
+            aria-hidden="true"
+            className={isPreview ? 'w-[10px] h-[14px] shrink-0' : 'w-[0.46875rem] h-[0.6875rem] shrink-0'}
+          >
+            <path d="M6.2 0.8 1.5 7.4h3l-.8 5.8 4.8-6.9h-3l.7-5.5Z" />
+          </svg>
+        )}
+      </div>
+    );
+  }
+
+  // Default: Classic Android horizontal battery + percentage
+  const innerW = 16.6;
+  const fillW = Math.max(2.2, (innerW * clamped) / 100);
+  return (
+    <div className={`flex items-center shrink-0 ${isPreview ? 'gap-1.5' : 'gap-[0.25rem]'}`}>
+      <svg
+        viewBox="0 0 24 12"
+        fill="none"
+        aria-label={`Battery ${clamped}%`}
+        className={isPreview ? 'w-[30px] h-[15px] shrink-0' : 'w-[1.5rem] h-[0.75rem] shrink-0'}
+      >
+        <rect
+          x="0.75"
+          y="1"
+          width="19.5"
+          height="10"
+          rx="2.1"
+          stroke={charging ? '#1e8e3e' : isLow ? '#d93025' : 'currentColor'}
+          strokeOpacity={charging || isLow ? '1' : '0.82'}
+          strokeWidth="1.4"
+        />
+        <rect
+          x="2.2"
+          y="2.4"
+          width={fillW}
+          height="7.2"
+          rx="0.95"
+          fill={fillColor}
+        />
+        <rect
+          x="21.2"
+          y="3.9"
+          width="1.9"
+          height="4.2"
+          rx="0.75"
+          fill={charging ? '#1e8e3e' : isLow ? '#d93025' : 'currentColor'}
+          fillOpacity={charging || isLow ? '1' : '0.78'}
+        />
+      </svg>
+      <span
+        className={`font-semibold tabular-nums leading-none text-current ${
+          isPreview ? 'text-[13px]' : 'text-[0.75rem]'
+        }`}
+      >
+        {clamped}%
+      </span>
+    </div>
+  );
+};
 
 interface AndroidShellProps {
   children: React.ReactNode;
   isDarkTheme?: boolean;
   showTopStatusBar?: boolean;
   showBottomNavBar?: boolean;
+  batteryStyle?: BatteryIconStyle;
   onPressRecents?: () => void;
   onPressHome?: () => void;
   onPressBack?: () => void;
@@ -22,6 +272,7 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
   isDarkTheme = false,
   showTopStatusBar = true,
   showBottomNavBar = true,
+  batteryStyle = 'classic',
   onPressRecents,
   onPressHome,
   onPressBack,
@@ -31,6 +282,7 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
   });
   const [batteryPct, setBatteryPct] = useState<number>(59);
+  const [batteryCharging, setBatteryCharging] = useState<boolean>(false);
   const [networkLabel, setNetworkLabel] = useState<string>('5G');
 
   useEffect(() => {
@@ -52,6 +304,7 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
     const handleBatteryChange = () => {
       if (batteryRef) {
         setBatteryPct(Math.round(batteryRef.level * 100));
+        setBatteryCharging(Boolean(batteryRef.charging));
       }
     };
 
@@ -61,7 +314,9 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
         .then((bat) => {
           batteryRef = bat;
           setBatteryPct(Math.round(bat.level * 100));
+          setBatteryCharging(Boolean(bat.charging));
           bat.addEventListener?.('levelchange', handleBatteryChange);
+          bat.addEventListener?.('chargingchange', handleBatteryChange);
         })
         .catch(() => {});
     }
@@ -73,6 +328,7 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
 
     return () => {
       batteryRef?.removeEventListener?.('levelchange', handleBatteryChange);
+      batteryRef?.removeEventListener?.('chargingchange', handleBatteryChange);
     };
   }, []);
 
@@ -101,7 +357,7 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
         {/* Android Status Bar */}
         {showTopStatusBar && (
           <div
-            className={`shrink-0 h-[1.875rem] px-[1.125rem] flex items-center justify-between text-[0.75rem] font-semibold select-none ${statusBarBg}`}
+            className={`shrink-0 h-[2.0625rem] px-[1.125rem] flex items-center justify-between text-[0.75rem] font-semibold select-none ${statusBarBg}`}
           >
             {/* Left: Clock + Notification App Icons */}
             <div className="flex items-center gap-[0.3125rem] leading-none">
@@ -154,45 +410,12 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
               </svg>
 
               {/* Battery Icon + Percentage */}
-              <div className="flex items-center gap-[0.21875rem] shrink-0">
-                <svg
-                  viewBox="0 0 24 12"
-                  fill="none"
-                  aria-label={`Battery ${batteryPct}%`}
-                  className="w-[1.25rem] h-[0.65625rem] shrink-0"
-                >
-                  <rect
-                    x="0.75"
-                    y="1"
-                    width="19.5"
-                    height="10"
-                    rx="2"
-                    stroke="currentColor"
-                    strokeOpacity="0.75"
-                    strokeWidth="1.3"
-                  />
-                  <rect
-                    x="2.2"
-                    y="2.4"
-                    width={Math.max(2, (16.6 * Math.max(8, Math.min(100, batteryPct))) / 100)}
-                    height="7.2"
-                    rx="0.9"
-                    fill="#3c4043"
-                  />
-                  <rect
-                    x="21.2"
-                    y="4"
-                    width="1.8"
-                    height="4"
-                    rx="0.7"
-                    fill="currentColor"
-                    fillOpacity="0.7"
-                  />
-                </svg>
-                <span className="text-[0.6875rem] font-medium tabular-nums leading-none text-[#1c1e21]">
-                  {batteryPct}
-                </span>
-              </div>
+              <StatusBatteryIcon
+                pct={batteryPct}
+                charging={batteryCharging}
+                styleVariant={batteryStyle}
+                size="bar"
+              />
             </div>
           </div>
         )}
