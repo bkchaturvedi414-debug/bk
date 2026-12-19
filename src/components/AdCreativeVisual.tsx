@@ -154,14 +154,26 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   useEffect(() => {
     if (!isVideo || isStaticPortraitFallback || thumbSrc || !captureSource || !cacheKey) return;
     let cancelled = false;
-    void ensureThumbnailForSource(captureSource, cacheKey).then((generated) => {
-      if (!cancelled && generated) {
-        setThumbLoadError(false);
-        setCapturedThumb(generated);
-      }
-    });
+    let retryTimer = 0;
+
+    const runCapture = (allowRetry: boolean) => {
+      void ensureThumbnailForSource(captureSource, cacheKey).then((generated) => {
+        if (cancelled) return;
+        if (generated) {
+          setThumbLoadError(false);
+          setCapturedThumb(generated);
+        } else if (allowRetry) {
+          retryTimer = window.setTimeout(() => {
+            if (!cancelled) runCapture(false);
+          }, 1500);
+        }
+      });
+    };
+
+    runCapture(true);
     return () => {
       cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey]);
 
@@ -267,7 +279,13 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
           src={thumbSrc}
           alt={creative.adName}
           referrerPolicy="no-referrer"
-          onError={() => setThumbLoadError(true)}
+          onError={() => {
+            if (thumbSrc === validSavedThumb) {
+              setSavedThumbBroken(true);
+            } else {
+              setThumbLoadError(true);
+            }
+          }}
           className="w-full h-full object-cover"
         />
       );

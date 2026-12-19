@@ -521,28 +521,51 @@ export function useAdsStore() {
     );
     if (candidates.length === 0) return;
 
+    const validThumbByKey = new Map<string, string>();
+    const mediaSrcByKey = new Map<string, string>();
+    for (const c of candidates) {
+      const key = c.creative.mediaRefId || c.id;
+      if (c.creative.customMediaDataUrl && !mediaSrcByKey.has(key)) {
+        mediaSrcByKey.set(key, c.creative.customMediaDataUrl);
+      }
+      const thumb = c.creative.customThumbnailDataUrl;
+      if (thumb && !validThumbByKey.has(key) && !(await isImageDataUrlBlack(thumb))) {
+        validThumbByKey.set(key, thumb);
+      }
+    }
+
     const brokenOrMissing: Campaign[] = [];
     for (const c of candidates) {
+      const key = c.creative.mediaRefId || c.id;
       const thumb = c.creative?.customThumbnailDataUrl;
       if (!thumb || (await isImageDataUrlBlack(thumb))) {
         brokenOrMissing.push(c);
+      } else if (!validThumbByKey.has(key)) {
+        validThumbByKey.set(key, thumb);
       }
     }
     if (brokenOrMissing.length === 0) return;
 
+    const thumbByKey = new Map<string, { thumbnailDataUrl?: string; durationSeconds?: number }>();
+    for (const [key, thumbUrl] of validThumbByKey.entries()) {
+      thumbByKey.set(key, { thumbnailDataUrl: thumbUrl });
+    }
+
     const uniqueTargets = new Map<string, string>();
     for (const c of brokenOrMissing) {
       const key = c.creative.mediaRefId || c.id;
-      if (!uniqueTargets.has(key)) {
-        const src = c.creative.customMediaDataUrl || c.creative.defaultVideoUrl || '';
+      if (!thumbByKey.has(key) && !uniqueTargets.has(key)) {
+        const src =
+          c.creative.customMediaDataUrl ||
+          mediaSrcByKey.get(key) ||
+          c.creative.defaultVideoUrl ||
+          '';
         if (src) {
           uniqueTargets.set(key, src);
         }
       }
     }
-    if (uniqueTargets.size === 0) return;
 
-    const thumbByKey = new Map<string, { thumbnailDataUrl?: string; durationSeconds?: number }>();
     for (const [key, src] of uniqueTargets.entries()) {
       const thumbUrl = await ensureThumbnailForSource(src, key);
       if (thumbUrl) {
@@ -980,9 +1003,11 @@ export function useAdsStore() {
       for (const lc of local.campaigns) {
         const ref = lc.creative?.mediaRefId || lc.id;
         if (lc.creative?.customMediaDataUrl || lc.creative?.customThumbnailDataUrl) {
+          const prev = localMediaByRef.get(ref);
           localMediaByRef.set(ref, {
-            customMediaDataUrl: lc.creative.customMediaDataUrl,
-            customThumbnailDataUrl: lc.creative.customThumbnailDataUrl,
+            customMediaDataUrl: lc.creative.customMediaDataUrl || prev?.customMediaDataUrl,
+            customThumbnailDataUrl:
+              lc.creative.customThumbnailDataUrl || prev?.customThumbnailDataUrl,
           });
         }
       }

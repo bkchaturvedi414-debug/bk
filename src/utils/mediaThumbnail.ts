@@ -41,15 +41,18 @@ function analyzeCanvasLuma(
 ): { avgLuma: number; maxLuma: number; isBlack: boolean } {
   try {
     const data = ctx.getImageData(0, 0, w, h).data;
-    const stepX = Math.max(1, Math.floor(w / 16));
-    const stepY = Math.max(1, Math.floor(h / 16));
+    const stepX = w <= 32 ? 1 : Math.max(1, Math.floor(w / 20));
+    const stepY = h <= 32 ? 1 : Math.max(1, Math.floor(h / 20));
     let sum = 0;
     let count = 0;
     let maxLuma = 0;
+    let opaqueCount = 0;
 
     for (let y = 0; y < h; y += stepY) {
       for (let x = 0; x < w; x += stepX) {
         const idx = (y * w + x) * 4;
+        const a = data[idx + 3];
+        if (a > 16) opaqueCount++;
         const r = data[idx];
         const g = data[idx + 1];
         const b = data[idx + 2];
@@ -60,8 +63,12 @@ function analyzeCanvasLuma(
       }
     }
 
+    if (opaqueCount === 0) {
+      return { avgLuma: 0, maxLuma: 0, isBlack: true };
+    }
     const avgLuma = count > 0 ? sum / count : 0;
-    const isBlack = maxLuma < 20 && avgLuma < 8;
+    // Reject only truly solid-black decode glitches so dark-theme ad videos with text/logos are kept
+    const isBlack = maxLuma < 12 && avgLuma < 4;
     return { avgLuma, maxLuma, isBlack };
   } catch {
     return { avgLuma: 30, maxLuma: 60, isBlack: false };
@@ -310,8 +317,12 @@ function encodeCanvasUnderLimit(
     const ctx = canvas.getContext('2d');
     if (!ctx) return lastResult;
 
+    ctx.clearRect(0, 0, w, h);
     ctx.drawImage(source, 0, 0, w, h);
     const metrics = analyzeCanvasLuma(ctx, w, h);
+    if (metrics.isBlack && metrics.maxLuma === 0) {
+      return lastResult;
+    }
     const out = canvas.toDataURL('image/jpeg', quality);
     lastResult = { dataUrl: out, ...metrics };
     if (out.length <= 50000) {
@@ -480,10 +491,11 @@ export async function captureThumbnailAndDuration(
     }
 
     return new Promise<{ thumbnailDataUrl?: string; durationSeconds?: number }>((resolve) => {
+      // Keep inside viewport bounds so GeckoView/WebRender and Safari iOS do not cull the video compositor surface
       const host = document.createElement('div');
       host.setAttribute('aria-hidden', 'true');
       host.style.cssText =
-        'position:fixed;left:-9999px;top:-9999px;width:160px;height:90px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+        'position:fixed;left:0;top:0;width:64px;height:64px;opacity:0.004;pointer-events:none;overflow:hidden;z-index:-9999;';
 
       const video = document.createElement('video');
       video.muted = true;
@@ -493,7 +505,7 @@ export async function captureThumbnailAndDuration(
       video.setAttribute('playsinline', '');
       video.setAttribute('webkit-playsinline', '');
       video.preload = 'auto';
-      video.style.cssText = 'width:160px;height:90px;object-fit:cover;display:block;';
+      video.style.cssText = 'width:64px;height:64px;object-fit:cover;display:block;';
       // Only set crossOrigin for external http(s) URLs; never on blob:/data:/same-origin
       if (
         (playable.startsWith('http://') || playable.startsWith('https://')) &&
@@ -554,7 +566,7 @@ export async function captureThumbnailAndDuration(
               ? last.dataUrl
               : undefined;
         finish(chosen, video.duration);
-      }, 6500);
+      }, 4500);
 
       const seekTo = (sec: number) =>
         new Promise<void>((res) => {
@@ -575,7 +587,7 @@ export async function captureThumbnailAndDuration(
             settled = true;
             video.removeEventListener('seeked', onSeeked);
             res();
-          }, 1400);
+          }, 850);
           video.addEventListener('seeked', onSeeked);
           try {
             video.currentTime = Math.max(0, sec);
@@ -597,7 +609,7 @@ export async function captureThumbnailAndDuration(
           if (playPromise && typeof playPromise.then === 'function') {
             await Promise.race([
               playPromise.catch(() => undefined),
-              new Promise<void>((res) => window.setTimeout(res, 900)),
+              new Promise<void>((res) => window.setTimeout(res, 750)),
             ]);
           }
           await waitAnimationFrames(video, 3);
@@ -616,7 +628,14 @@ export async function captureThumbnailAndDuration(
       const extractBestFrame = async () => {
         if (finished) return;
         const dur = video.duration;
-        const safeDur = Number.isFinite(dur) && dur > 0 ? dur : 0;
+        const seekableEnd =
+          video.seekable && video.seekable.length > 0 ? video.seekable.end(0) : 0;
+        const safeDur =
+          Number.isFinite(dur) && dur > 0
+            ? dur
+            : Number.isFinite(seekableEnd) && seekableEnd > 0
+              ? seekableEnd
+              : 0;
 
         const seekTargets =
           safeDur > 1.5
@@ -629,13 +648,13 @@ export async function captureThumbnailAndDuration(
               ]
             : safeDur > 0.25
               ? [safeDur * 0.35, safeDur * 0.65, 0.05]
-              : [0];
+              : [0, 0.4];
 
         let attemptedPulse = false;
 
         for (const targetTime of seekTargets) {
           if (finished) return;
-          if (safeDur > 0.1) {
+          if (safeDur > 0.1 || targetTime > 0) {
             await seekTo(targetTime);
           }
           await waitAnimationFrames(video, 2);
@@ -695,7 +714,7 @@ export async function captureThumbnailAndDuration(
             // Ignore autoplay rejection
           }
         }
-      }, 1500);
+      }, 1100);
 
       video.src = playable;
       try {

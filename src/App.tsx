@@ -406,6 +406,7 @@ export default function App() {
       }}
       onToggleHideBars={() => setHideSimulatedBars((v) => !v)}
       onLogout={handleLogout}
+      onEnsureMediaLoaded={store.ensureCampaignMediaLoaded}
     />
   );
 

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
@@ -120,6 +120,7 @@ interface DashboardScreenProps {
   onToggleFullscreen: () => void;
   onToggleHideBars: () => void;
   onLogout: () => void;
+  onEnsureMediaLoaded?: (campaign: Campaign) => Promise<boolean>;
 }
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
@@ -176,7 +177,46 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onToggleFullscreen,
   onToggleHideBars,
   onLogout,
+  onEnsureMediaLoaded,
 }) => {
+  const attemptedMediaRefsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!onEnsureMediaLoaded) return;
+    const missing = campaigns.filter(
+      (c) =>
+        (c.creative?.mediaType === 'Video' ||
+          c.creative?.creativeVariant === 'studio_blue') &&
+        !c.creative?.customThumbnailDataUrl &&
+        !c.creative?.customMediaDataUrl &&
+        Boolean(c.creative?.mediaRefId || c.creative?.creativeVariant === 'studio_blue')
+    );
+    if (missing.length === 0) return;
+
+    const uniqueToLoad: Campaign[] = [];
+    const seen = new Set<string>();
+    for (const c of missing) {
+      const key = `${cloudUser?.uid || 'local'}:${c.creative?.mediaRefId || c.id}`;
+      if (attemptedMediaRefsRef.current.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      attemptedMediaRefsRef.current.add(key);
+      uniqueToLoad.push(c);
+    }
+    if (uniqueToLoad.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      for (const c of uniqueToLoad) {
+        if (cancelled) return;
+        await onEnsureMediaLoaded(c).catch(() => false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [campaigns, cloudUser?.uid, onEnsureMediaLoaded]);
+
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [sortSheetOpen, setSortSheetOpen] = useState(false);
