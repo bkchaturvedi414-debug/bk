@@ -413,6 +413,17 @@ export function isFirefoxAndroidBrowser(): boolean {
   return /Android/i.test(navigator.userAgent) && /Firefox|Fennec/i.test(navigator.userAgent);
 }
 
+let videoCaptureQueue: Promise<void> = Promise.resolve();
+
+function enqueueVideoCapture<T>(task: () => Promise<T>): Promise<T> {
+  const run = videoCaptureQueue.then(task, task);
+  videoCaptureQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 export async function captureThumbnailAndDuration(
   mediaSource: string,
   cacheKey?: string,
@@ -459,161 +470,243 @@ export async function captureThumbnailAndDuration(
     return { thumbnailDataUrl: thumb };
   }
 
-  // Never create detached <video> elements on Firefox Android — GeckoView leaks a ghost SurfaceTexture at (0,0)
-  if (isFirefoxAndroidBrowser()) {
-    return {};
-  }
-
   const playable = getPlayableMediaUrl(mediaSource);
 
-  return new Promise((resolve) => {
-    const video = document.createElement('video');
-    video.muted = true;
-    video.defaultMuted = true;
-    video.playsInline = true;
-    video.setAttribute('playsinline', '');
-    video.setAttribute('webkit-playsinline', '');
-    video.preload = 'metadata';
-    // Only set crossOrigin for external http(s) URLs; never on blob:/data:/same-origin
-    if (
-      (playable.startsWith('http://') || playable.startsWith('https://')) &&
-      typeof window !== 'undefined' &&
-      !playable.startsWith(window.location.origin)
-    ) {
-      video.crossOrigin = 'anonymous';
+  // Serialize video decoding globally so at most 1 temporary <video> element exists (prevents GeckoView SurfaceTexture leaks)
+  return enqueueVideoCapture(async () => {
+    const rechecked = thumbnailCache.get(effectiveKey);
+    if (rechecked && !isThumbKnownBroken(rechecked) && !mediaSource.startsWith('data:video')) {
+      return { thumbnailDataUrl: rechecked };
     }
-    // Keep video completely detached from DOM and NEVER call video.play()
-    let finished = false;
-    let bestCandidate: { dataUrl?: string; avgLuma: number; isBlack: boolean } | null = null;
 
-    const cleanup = () => {
-      try {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-      } catch {
-        // Ignore cleanup errors
+    return new Promise<{ thumbnailDataUrl?: string; durationSeconds?: number }>((resolve) => {
+      const host = document.createElement('div');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText =
+        'position:fixed;left:-9999px;top:-9999px;width:160px;height:90px;opacity:0.01;pointer-events:none;overflow:hidden;z-index:-1;';
+
+      const video = document.createElement('video');
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute('muted', '');
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
+      video.preload = 'auto';
+      video.style.cssText = 'width:160px;height:90px;object-fit:cover;display:block;';
+      // Only set crossOrigin for external http(s) URLs; never on blob:/data:/same-origin
+      if (
+        (playable.startsWith('http://') || playable.startsWith('https://')) &&
+        typeof window !== 'undefined' &&
+        !playable.startsWith(window.location.origin)
+      ) {
+        video.crossOrigin = 'anonymous';
       }
-    };
 
-    const finish = (thumb?: string, dur?: number) => {
-      if (finished) return;
-      finished = true;
-      window.clearTimeout(overallTimer);
-      cleanup();
-      if (thumb) {
-        thumbnailCache.set(effectiveKey, thumb);
-        verifiedThumbCache.set(thumbKey(thumb), true);
-      }
-      resolve({
-        thumbnailDataUrl: thumb,
-        durationSeconds:
-          dur && Number.isFinite(dur) && dur > 0 ? Math.max(1, Math.round(dur)) : undefined,
-      });
-    };
+      host.appendChild(video);
+      document.body.appendChild(host);
 
-    const drawFrame = () => captureFrameFromVideoElement(video);
+      let finished = false;
+      let bestCandidate: { dataUrl?: string; avgLuma: number; isBlack: boolean } | null = null;
+      let extractionStarted = false;
+      let kickTimer = 0;
 
-    const overallTimer = window.setTimeout(async () => {
-      const last = await drawFrame();
-      const chosen =
-        bestCandidate && !bestCandidate.isBlack
-          ? bestCandidate.dataUrl
-          : last && !last.isBlack
-            ? last.dataUrl
-            : undefined;
-      finish(chosen, video.duration);
-    }, 3000);
-
-    const seekTo = (sec: number) =>
-      new Promise<void>((res) => {
-        if (finished) {
-          res();
-          return;
-        }
-        let settled = false;
-        const onSeeked = () => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(t);
-          video.removeEventListener('seeked', onSeeked);
-          res();
-        };
-        const t = window.setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          video.removeEventListener('seeked', onSeeked);
-          res();
-        }, 1000);
-        video.addEventListener('seeked', onSeeked);
+      const cleanup = () => {
         try {
-          video.currentTime = Math.max(0, sec);
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
         } catch {
-          onSeeked();
+          // Ignore cleanup errors
         }
-      });
+        try {
+          host.remove();
+        } catch {
+          // Ignore DOM removal errors
+        }
+      };
 
-    const extractBestFrame = async () => {
-      if (finished) return;
-      const dur = video.duration;
-      const safeDur = Number.isFinite(dur) && dur > 0 ? dur : 0;
-
-      const seekTargets =
-        safeDur > 1.5
-          ? [
-              Math.min(1.2, safeDur * 0.22),
-              Math.min(2.8, safeDur * 0.48),
-              Math.min(0.45, safeDur * 0.1),
-              safeDur * 0.72,
-            ]
-          : safeDur > 0.25
-            ? [safeDur * 0.35, safeDur * 0.65, 0.05]
-            : [0];
-
-      for (const targetTime of seekTargets) {
+      const finish = (thumb?: string, dur?: number) => {
         if (finished) return;
-        if (safeDur > 0.1) {
-          await seekTo(targetTime);
+        finished = true;
+        window.clearTimeout(overallTimer);
+        if (kickTimer) window.clearTimeout(kickTimer);
+        cleanup();
+        if (thumb) {
+          thumbnailCache.set(effectiveKey, thumb);
+          verifiedThumbCache.set(thumbKey(thumb), true);
         }
-        await waitAnimationFrames(video, 2);
+        resolve({
+          thumbnailDataUrl: thumb,
+          durationSeconds:
+            dur && Number.isFinite(dur) && dur > 0 ? Math.max(1, Math.round(dur)) : undefined,
+        });
+      };
 
-        const measured = await drawFrame();
-        if (measured?.dataUrl) {
-          if (!bestCandidate || measured.avgLuma > bestCandidate.avgLuma) {
-            bestCandidate = measured;
-          }
-          if (!measured.isBlack) {
-            finish(measured.dataUrl, dur);
+      const drawFrame = () => captureFrameFromVideoElement(video);
+
+      const overallTimer = window.setTimeout(async () => {
+        const last = await drawFrame();
+        const chosen =
+          bestCandidate && !bestCandidate.isBlack
+            ? bestCandidate.dataUrl
+            : last && !last.isBlack
+              ? last.dataUrl
+              : undefined;
+        finish(chosen, video.duration);
+      }, 6500);
+
+      const seekTo = (sec: number) =>
+        new Promise<void>((res) => {
+          if (finished) {
+            res();
             return;
           }
+          let settled = false;
+          const onSeeked = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(t);
+            video.removeEventListener('seeked', onSeeked);
+            res();
+          };
+          const t = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            video.removeEventListener('seeked', onSeeked);
+            res();
+          }, 1400);
+          video.addEventListener('seeked', onSeeked);
+          try {
+            video.currentTime = Math.max(0, sec);
+          } catch {
+            onSeeked();
+          }
+        });
+
+      const tryPlayPulse = async (): Promise<{
+        dataUrl?: string;
+        avgLuma: number;
+        maxLuma: number;
+        isBlack: boolean;
+      } | null> => {
+        if (finished) return null;
+        try {
+          video.muted = true;
+          const playPromise = video.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            await Promise.race([
+              playPromise.catch(() => undefined),
+              new Promise<void>((res) => window.setTimeout(res, 900)),
+            ]);
+          }
+          await waitAnimationFrames(video, 3);
+          const pulsed = await drawFrame();
+          try {
+            video.pause();
+          } catch {
+            // Ignore pause error
+          }
+          return pulsed;
+        } catch {
+          return null;
         }
+      };
+
+      const extractBestFrame = async () => {
+        if (finished) return;
+        const dur = video.duration;
+        const safeDur = Number.isFinite(dur) && dur > 0 ? dur : 0;
+
+        const seekTargets =
+          safeDur > 1.5
+            ? [
+                Math.min(1.0, safeDur * 0.2),
+                Math.min(2.5, safeDur * 0.45),
+                Math.min(0.4, safeDur * 0.1),
+                0.05,
+                safeDur * 0.72,
+              ]
+            : safeDur > 0.25
+              ? [safeDur * 0.35, safeDur * 0.65, 0.05]
+              : [0];
+
+        let attemptedPulse = false;
+
+        for (const targetTime of seekTargets) {
+          if (finished) return;
+          if (safeDur > 0.1) {
+            await seekTo(targetTime);
+          }
+          await waitAnimationFrames(video, 2);
+
+          let measured = await drawFrame();
+          if ((!measured?.dataUrl || measured.isBlack) && !attemptedPulse) {
+            attemptedPulse = true;
+            const pulsed = await tryPlayPulse();
+            if (pulsed?.dataUrl && (!measured || pulsed.avgLuma >= measured.avgLuma)) {
+              measured = pulsed;
+            }
+          }
+
+          if (measured?.dataUrl) {
+            if (!bestCandidate || measured.avgLuma > bestCandidate.avgLuma) {
+              bestCandidate = measured;
+            }
+            if (!measured.isBlack) {
+              finish(measured.dataUrl, dur);
+              return;
+            }
+          }
+        }
+
+        if (!attemptedPulse && !finished) {
+          const pulsed = await tryPlayPulse();
+          if (pulsed?.dataUrl && (!bestCandidate || pulsed.avgLuma > bestCandidate.avgLuma)) {
+            bestCandidate = pulsed;
+          }
+        }
+
+        finish(
+          bestCandidate && !bestCandidate.isBlack ? bestCandidate.dataUrl : undefined,
+          dur
+        );
+      };
+
+      const startOnce = () => {
+        if (extractionStarted || finished) return;
+        extractionStarted = true;
+        if (kickTimer) window.clearTimeout(kickTimer);
+        void extractBestFrame();
+      };
+
+      video.addEventListener('loadeddata', startOnce, { once: true });
+      video.addEventListener('canplay', startOnce, { once: true });
+      video.addEventListener('error', () => {
+        finish(undefined, undefined);
+      });
+
+      // GeckoView / mobile browsers occasionally hold off decoding frame 0 until play() is nudged
+      kickTimer = window.setTimeout(() => {
+        if (!extractionStarted && !finished) {
+          try {
+            video.play().catch(() => {});
+          } catch {
+            // Ignore autoplay rejection
+          }
+        }
+      }, 1500);
+
+      video.src = playable;
+      try {
+        video.load();
+      } catch {
+        // Ignore load error
       }
-
-      finish(
-        bestCandidate && !bestCandidate.isBlack ? bestCandidate.dataUrl : undefined,
-        dur
-      );
-    };
-
-    let extractionStarted = false;
-    const startOnce = () => {
-      if (extractionStarted || finished) return;
-      extractionStarted = true;
-      void extractBestFrame();
-    };
-
-    video.addEventListener('loadeddata', startOnce, { once: true });
-    video.addEventListener('canplay', startOnce, { once: true });
-    video.addEventListener('error', () => {
-      finish(undefined, undefined);
+      if (video.readyState >= 2) {
+        startOnce();
+      }
     });
-
-    video.src = playable;
-    try {
-      video.load();
-    } catch {
-      // Ignore load error
-    }
   });
 }
 

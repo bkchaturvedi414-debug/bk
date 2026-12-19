@@ -672,7 +672,7 @@ export function useAdsStore() {
   const syncCloudMediaForWorkspace = useCallback(
     async (uid: string, ws: PersistedWorkspace, isCancelled: () => boolean): Promise<string | null> => {
       const toUpload = new Map<string, string>();
-      const toDownload = new Set<string>();
+      const toDownload = new Map<string, string | undefined>();
 
       for (const c of ws.campaigns) {
         const refId =
@@ -686,30 +686,23 @@ export function useAdsStore() {
           if (!toUpload.has(refId)) {
             toUpload.set(refId, c.creative.customMediaDataUrl);
           }
-        } else {
-          toDownload.add(refId);
+        } else if (!toDownload.has(refId)) {
+          const fallbackId =
+            c.creative?.mediaRefId && c.id && c.id !== c.creative.mediaRefId ? c.id : undefined;
+          toDownload.set(refId, fallbackId);
         }
       }
 
       let mediaSyncError: string | null = null;
 
-      // Upload sequentially so mobile 4G+ connections do not stall with competing multi-megabyte chunk streams
-      for (const [refId, rawDataUrl] of toUpload.entries()) {
-        if (isCancelled()) return null;
-        if (!rawDataUrl.startsWith('data:') || rawDataUrl.length > MAX_CLOUD_MEDIA_DATAURL_CHARS) {
-          continue;
-        }
-        try {
-          await cloudSaveMediaBlob(uid, refId, rawDataUrl);
-        } catch (err) {
-          mediaSyncError = formatCloudMediaError(err);
-        }
-      }
-
-      for (const refId of toDownload) {
+      // Download missing media first so old videos and thumbnails hydrate immediately without waiting behind slow uploads
+      for (const [refId, fallbackId] of toDownload.entries()) {
         if (isCancelled()) return null;
         try {
-          const localCached = await getSingleMediaFromIDB(refId);
+          let localCached = await getSingleMediaFromIDB(refId);
+          if (!localCached && fallbackId) {
+            localCached = await getSingleMediaFromIDB(fallbackId);
+          }
           if (localCached) {
             if (!isCancelled()) {
               applyHydratedMediaBlob(refId, localCached);
@@ -726,12 +719,28 @@ export function useAdsStore() {
             }
             continue;
           }
-          const dataUrl = await cloudLoadMediaBlob(uid, refId);
+          let dataUrl = await cloudLoadMediaBlob(uid, refId);
+          if (!dataUrl && fallbackId) {
+            dataUrl = await cloudLoadMediaBlob(uid, fallbackId);
+          }
           if (!isCancelled() && dataUrl) {
             applyHydratedMediaBlob(refId, dataUrl);
           }
         } catch {
           // Non-fatal: individual view can retry on demand
+        }
+      }
+
+      // Upload sequentially so mobile 4G+ connections do not stall with competing multi-megabyte chunk streams
+      for (const [refId, rawDataUrl] of toUpload.entries()) {
+        if (isCancelled()) return null;
+        if (!rawDataUrl.startsWith('data:') || rawDataUrl.length > MAX_CLOUD_MEDIA_DATAURL_CHARS) {
+          continue;
+        }
+        try {
+          await cloudSaveMediaBlob(uid, refId, rawDataUrl);
+        } catch (err) {
+          mediaSyncError = formatCloudMediaError(err);
         }
       }
 

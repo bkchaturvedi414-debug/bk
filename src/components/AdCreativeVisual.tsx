@@ -70,9 +70,9 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     setSavedThumbBroken(isThumbKnownBroken(creative.customThumbnailDataUrl));
     if (cacheKey) {
       const cached = getCachedThumbnail(cacheKey);
-      if (cached && !isThumbKnownBroken(cached)) {
-        setCapturedThumb(cached);
-      }
+      setCapturedThumb(cached && !isThumbKnownBroken(cached) ? cached : undefined);
+    } else {
+      setCapturedThumb(undefined);
     }
   }, [cacheKey, customSrc, creative.customThumbnailDataUrl]);
 

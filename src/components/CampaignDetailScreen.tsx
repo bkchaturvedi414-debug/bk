@@ -31,7 +31,6 @@ import {
   blobToDataUrl,
   captureThumbnailAndDuration,
   detectFileMediaKind,
-  isFirefoxAndroidBrowser,
   normalizeMediaDataUrl,
   registerPlayableMediaUrl,
   registerTrackedObjectUrl,
@@ -287,13 +286,12 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
         const safeName = file.name || (isVideoFile ? 'video.mp4' : 'photo.jpg');
 
         const saveBlobPromise = saveRawBlobToIDB(nextRefId, normalizedBlob);
-        const thumbPromise =
-          !isVideoFile || !isFirefoxAndroidBrowser()
-            ? captureThumbnailAndDuration(previewUrl, nextRefId, isImg).catch(() => ({
-                thumbnailDataUrl: undefined,
-                durationSeconds: undefined,
-              }))
-            : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
+        const thumbPromise = captureThumbnailAndDuration(previewUrl, nextRefId, isImg).catch(
+          () => ({
+            thumbnailDataUrl: undefined,
+            durationSeconds: undefined,
+          })
+        );
 
         if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
           const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);

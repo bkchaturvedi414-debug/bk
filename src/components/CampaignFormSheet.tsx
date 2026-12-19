@@ -22,7 +22,6 @@ import {
   captureThumbnailAndDuration,
   detectFileMediaKind,
   getPlayableMediaUrl,
-  isFirefoxAndroidBrowser,
   normalizeMediaDataUrl,
   registerPlayableMediaUrl,
   registerTrackedObjectUrl,
@@ -368,13 +367,14 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
         mediaFreshlyPickedRef.current = true;
 
         const saveBlobPromise = saveRawBlobToIDB(nextMediaRefId, normalizedBlob);
-        const thumbPromise =
-          !isVideoFile || !isFirefoxAndroidBrowser()
-            ? captureThumbnailAndDuration(previewUrl, nextMediaRefId, !isVideoFile).catch(() => ({
-                thumbnailDataUrl: undefined,
-                durationSeconds: undefined,
-              }))
-            : Promise.resolve<{ thumbnailDataUrl?: string; durationSeconds?: number }>({});
+        const thumbPromise = captureThumbnailAndDuration(
+          previewUrl,
+          nextMediaRefId,
+          !isVideoFile
+        ).catch(() => ({
+          thumbnailDataUrl: undefined,
+          durationSeconds: undefined,
+        }));
 
         if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
           const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);
@@ -867,7 +867,7 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                   ref={previewVideoRef}
                   src={getPlayableMediaUrl(customMediaDataUrl, true)}
                   poster={customThumbnailDataUrl}
-                  preload="metadata"
+                  preload="auto"
                   playsInline
                   muted
                   controls
@@ -880,11 +880,7 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                       void captureFrameFromVideoElement(v, mediaRefId).then((res) => {
                         if (res?.dataUrl && !res.isBlack) {
                           setCustomThumbnailDataUrl(res.dataUrl);
-                        } else if (
-                          !isFirefoxAndroidBrowser() &&
-                          Number.isFinite(v.duration) &&
-                          v.duration > 0.35
-                        ) {
+                        } else if (Number.isFinite(v.duration) && v.duration > 0.35) {
                           try {
                             v.currentTime = Math.min(0.6, v.duration * 0.2);
                           } catch {
