@@ -5,9 +5,11 @@ import {
   captureFrameFromVideoElement,
   ensureThumbnailForSource,
   getCachedThumbnail,
+  getPlayableBlobUrlWithMime,
   getPlayableMediaUrl,
   isImageDataUrlBlack,
   isThumbKnownBroken,
+  resolvePlayableMediaUrlAsync,
 } from '../utils/mediaThumbnail';
 
 interface AdCreativeVisualProps {
@@ -52,6 +54,10 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   const [thumbLoadError, setThumbLoadError] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState(false);
   const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
+  const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | undefined>(() =>
+    isVideo && customSrc && !customSrc.startsWith('data:') ? customSrc : undefined
+  );
+  const mimeRetryAttemptedRef = useRef(false);
   const thumbVideoCapturedRef = useRef(false);
   const internalVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -66,6 +72,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     setMediaLoadError(false);
     setThumbLoadError(false);
     setHasPlayedOnce(false);
+    mimeRetryAttemptedRef.current = false;
     thumbVideoCapturedRef.current = false;
     setSavedThumbBroken(isThumbKnownBroken(creative.customThumbnailDataUrl));
     if (cacheKey) {
@@ -177,8 +184,35 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     };
   }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey]);
 
+  useEffect(() => {
+    if (!isVideo || !customSrc || (size !== 'feed' && size !== 'story')) {
+      setResolvedVideoUrl(undefined);
+      return;
+    }
+    if (!customSrc.startsWith('data:')) {
+      setResolvedVideoUrl(customSrc);
+      return;
+    }
+    let cancelled = false;
+    void resolvePlayableMediaUrlAsync(customSrc, true).then((url) => {
+      if (!cancelled && url) {
+        setResolvedVideoUrl(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVideo, customSrc, size]);
+
   const playableVideoSrc =
-    isVideo && customSrc ? getPlayableMediaUrl(customSrc, true) : undefined;
+    isVideo && customSrc
+      ? resolvedVideoUrl ||
+        (!customSrc.startsWith('data:')
+          ? customSrc
+          : customSrc.length < 3_000_000
+            ? getPlayableMediaUrl(customSrc, true)
+            : undefined)
+      : undefined;
 
   const hasCustomCreative = Boolean(customSrc || thumbSrc || creative.mediaRefId);
 
@@ -204,7 +238,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
               ref={assignVideoRef}
               src={playableVideoSrc}
               poster={thumbSrc}
-              preload="metadata"
+              preload="auto"
               className="w-full h-full object-cover"
               playsInline
               muted={isMuted}
@@ -228,6 +262,21 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
                 onVideoPlayStateChange?.(false);
               }}
               onError={() => {
+                if (!mimeRetryAttemptedRef.current && customSrc) {
+                  mimeRetryAttemptedRef.current = true;
+                  const altMime =
+                    customSrc.includes('video/webm') ? 'video/mp4' : 'video/webm';
+                  void getPlayableBlobUrlWithMime(customSrc, altMime).then((altUrl) => {
+                    if (altUrl && altUrl !== playableVideoSrc) {
+                      setResolvedVideoUrl(altUrl);
+                      setMediaLoadError(false);
+                    } else {
+                      setMediaLoadError(true);
+                      onVideoPlayStateChange?.(false);
+                    }
+                  });
+                  return;
+                }
                 setMediaLoadError(true);
                 onVideoPlayStateChange?.(false);
               }}

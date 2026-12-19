@@ -32,7 +32,14 @@ import {
   clearMediaCaches,
   ensureThumbnailForSource,
   isImageDataUrlBlack,
+  resolvePlayableMediaUrlAsync,
 } from '../utils/mediaThumbnail';
+import {
+  diversifyDuplicateBudgetsAndLikes,
+  generateUniqueAdSetBudgets,
+  pickUniqueDailyBudget,
+  pickUniqueLikesCount,
+} from '../utils/adVariety';
 import {
   clearCloudMediaCaches,
   cloudAddFunds,
@@ -641,13 +648,18 @@ export function useAdsStore() {
       }
 
       hasHydratedRef.current = true;
-      latestWorkspaceRef.current = hydrated;
-      setWorkspaceState(hydrated);
-      saveWorkspaceToLocalStorageSafe(hydrated);
-      void saveWorkspaceToIndexedDB(hydrated);
+      const diversified = diversifyDuplicateBudgetsAndLikes(hydrated.campaigns);
+      const finalHydrated: PersistedWorkspace =
+        diversified.changed.length > 0
+          ? { ...hydrated, campaigns: diversified.campaigns }
+          : hydrated;
+      latestWorkspaceRef.current = finalHydrated;
+      setWorkspaceState(finalHydrated);
+      saveWorkspaceToLocalStorageSafe(finalHydrated);
+      void saveWorkspaceToIndexedDB(finalHydrated);
 
       if (!cancelled) {
-        await healCampaignThumbnails(hydrated);
+        await healCampaignThumbnails(finalHydrated);
       }
     };
 
@@ -663,6 +675,9 @@ export function useAdsStore() {
     (refId: string, dataUrl: string) => {
       if (!refId || !dataUrl) return;
       void saveMediaBlobToIDB(refId, dataUrl);
+      if (dataUrl.startsWith('data:video')) {
+        void resolvePlayableMediaUrlAsync(dataUrl, true).catch(() => {});
+      }
       let changed = false;
       const nextCampaigns = latestWorkspaceRef.current.campaigns.map((c) => {
         const key = c.creative?.mediaRefId || c.id;
@@ -1144,15 +1159,29 @@ export function useAdsStore() {
       const hydratedMerged = await hydrateMediaFromIndexedDB(mergedWorkspace);
       if (isCancelled()) return;
 
-      const finalMergedState =
+      const rawFinalMergedState =
         latestWorkspaceRef.current.updatedAt > startedLocalUpdatedAt
           ? mergeWorkspaces([latestWorkspaceRef.current, hydratedMerged])
           : hydratedMerged;
+
+      const diversifiedMerged = diversifyDuplicateBudgetsAndLikes(rawFinalMergedState.campaigns);
+      const finalMergedState: PersistedWorkspace =
+        diversifiedMerged.changed.length > 0
+          ? { ...rawFinalMergedState, campaigns: diversifiedMerged.campaigns }
+          : rawFinalMergedState;
 
       latestWorkspaceRef.current = finalMergedState;
       setWorkspaceState(finalMergedState);
       saveWorkspaceToLocalStorageSafe(finalMergedState);
       void saveWorkspaceToIndexedDB(finalMergedState);
+
+      if (diversifiedMerged.changed.length > 0) {
+        for (const dc of diversifiedMerged.changed) {
+          if (!healedCloudCampaignsToWrite.some((h) => h.id === dc.id)) {
+            healedCloudCampaignsToWrite.push(dc);
+          }
+        }
+      }
 
       const needsCloudWrite =
         extraAccounts.length > 0 ||
@@ -1793,8 +1822,18 @@ export function useAdsStore() {
         void saveMediaBlobToIDB(sharedMediaRefId, input.customMediaDataUrl);
       }
 
+      const existingUsedBudgets = new Set(
+        latestWorkspaceRef.current.campaigns
+          .map((c) => Math.round(Number(c.dailyBudget) || 0))
+          .filter((b) => b > 0)
+      );
+      const existingUsedLikes = new Set(
+        latestWorkspaceRef.current.campaigns
+          .map((c) => Math.round(Number(c.creative?.likesCount) || 0))
+          .filter((l) => l > 0)
+      );
       const resolvedUrl = input.destinationUrl.trim() || 'https://t.me/+example';
-      const buildCreative = () => ({
+      const buildCreative = (adIdx: number) => ({
         pageName: input.pageName.trim() || currentAccount.name.toLowerCase().replace(/\s+/g, '.'),
         pageHandle: input.pageName.trim() || currentAccount.name.toLowerCase().replace(/\s+/g, '.'),
         adName: input.adName.trim() || 'New Engagement Ad',
@@ -1803,7 +1842,10 @@ export function useAdsStore() {
         destinationUrl: resolvedUrl,
         ctaLabel: input.ctaLabel || 'Learn more',
         durationSeconds: input.durationSeconds || 14,
-        likesCount: 2,
+        likesCount: pickUniqueLikesCount(
+          existingUsedLikes,
+          `${currentAccount.id}:${baseStamp}:${baseName}:likes:${adIdx}`
+        ),
         isLiked: false,
         commentsCount: 0,
         mediaRefId: sharedMediaRefId,
@@ -1845,7 +1887,12 @@ export function useAdsStore() {
         const primaryBucketISO = isCustomRun ? iso : yesterdayISO;
 
         const spendWeights = shouldSplitFour ? [0.35, 0.47, 0.155, 0.025] : [1];
-        const budgetMultipliers = shouldSplitFour ? [0.75, 1.0, 0.35, 0.16] : [1];
+        const uniqueBudgets = generateUniqueAdSetBudgets(
+          input.dailyBudget,
+          spendWeights.length,
+          existingUsedBudgets,
+          `${currentAccount.id}:${baseStamp}:${baseName}:auto`
+        );
         // Target CPR & CPC strictly between ₹10 and ₹20 across ad sets
         const targetCprs = [12.4, 16.2, 13.9, 17.8];
         const targetCpcs = [11.6, 15.1, 13.2, 16.9];
@@ -1929,7 +1976,7 @@ export function useAdsStore() {
             status: input.status,
             objective: input.objective,
             resultLabel: input.resultLabel || 'Website Subscribes',
-            dailyBudget: Math.max(100, round2(input.dailyBudget * budgetMultipliers[idx])),
+            dailyBudget: uniqueBudgets[idx],
             startDate: readableStart,
             startTime: input.startTime || undefined,
             endDate: null,
@@ -1942,7 +1989,7 @@ export function useAdsStore() {
             audienceSummary: 'India · Ages 18–35 · Advantage+ audience',
             placements: 'Advantage+ placements (Facebook Feed, Instagram Stories)',
             attributionSetting: '7-day click or 1-day view',
-            creative: buildCreative(),
+            creative: buildCreative(idx),
             metricsByDate: buildMetricsByDateFromDaily(dailyBuckets),
           };
         });
@@ -2145,7 +2192,12 @@ export function useAdsStore() {
 
       const count = shouldSplitFour ? 4 : 1;
       const weights = shouldSplitFour ? [0.35, 0.47, 0.155, 0.025] : [1];
-      const budgetMults = shouldSplitFour ? [0.75, 1.0, 0.35, 0.16] : [1];
+      const uniqueManualBudgets = generateUniqueAdSetBudgets(
+        input.dailyBudget,
+        count,
+        existingUsedBudgets,
+        `${currentAccount.id}:${baseStamp}:${baseName}:manual`
+      );
 
       const createdList: Campaign[] = Array.from({ length: count }, (_, idx) => {
         const w = weights[idx];
@@ -2178,7 +2230,7 @@ export function useAdsStore() {
           status: input.status,
           objective: input.objective,
           resultLabel: input.resultLabel || 'Website Subscribes',
-          dailyBudget: Math.max(1, round2(input.dailyBudget * budgetMults[idx])),
+          dailyBudget: uniqueManualBudgets[idx],
           startDate: readableStart,
           startTime: input.startTime || undefined,
           endDate: null,
@@ -2191,7 +2243,7 @@ export function useAdsStore() {
           audienceSummary: 'Advantage+ audience · Ages 18–45',
           placements: 'Advantage+ placements',
           attributionSetting: '7-day click or 1-day view',
-          creative: buildCreative(),
+          creative: buildCreative(idx),
           metricsByDate,
         };
       });
@@ -2393,17 +2445,38 @@ export function useAdsStore() {
         linkClicks: 0,
       };
       const todayIso = getLocalDateISO(0);
+      const copyStamp = Date.now();
+      const usedBudgets = new Set(
+        latestWorkspaceRef.current.campaigns
+          .map((c) => Math.round(Number(c.dailyBudget) || 0))
+          .filter((b) => b > 0)
+      );
+      const usedLikes = new Set(
+        latestWorkspaceRef.current.campaigns
+          .map((c) => Math.round(Number(c.creative?.likesCount) || 0))
+          .filter((l) => l > 0)
+      );
       const duplicated: Campaign = {
         ...source,
-        id: `camp-copy-${Date.now()}`,
+        id: `camp-copy-${copyStamp}`,
         name: `${source.name} - Copy`,
         status: 'Paused',
         adSetStatus: 'Paused',
+        dailyBudget: pickUniqueDailyBudget(
+          source.dailyBudget,
+          usedBudgets,
+          `${source.accountId}:copy:${copyStamp}`
+        ),
         startDate: formatReadableDateFromISO(todayIso),
         adSetStartDate: formatShortDateFromISO(todayIso),
         creative: {
           ...source.creative,
           adName: `${source.creative.adName} (Copy)`,
+          likesCount: pickUniqueLikesCount(
+            usedLikes,
+            `${source.accountId}:copy-likes:${copyStamp}`
+          ),
+          isLiked: false,
           mediaRefId:
             source.creative.mediaRefId ||
             (source.creative.customMediaDataUrl ? source.id : undefined),

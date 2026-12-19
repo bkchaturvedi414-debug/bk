@@ -285,6 +285,65 @@ export function getPlayableMediaUrl(dataUrlOrPath: string, isVideoHint = false):
   }
 }
 
+export async function resolvePlayableMediaUrlAsync(
+  dataUrlOrPath: string,
+  isVideoHint = false
+): Promise<string> {
+  if (!dataUrlOrPath || !dataUrlOrPath.startsWith('data:')) {
+    return dataUrlOrPath;
+  }
+  const fp = dataUrlCacheKey(dataUrlOrPath);
+  const cacheKey = isVideoHint ? `v:${fp}` : fp;
+  const existing = objectUrlCache.get(cacheKey);
+  if (existing) return existing;
+
+  // Prefer native C++ fetch(dataUrl) decoding to avoid JS atob() OOM crashes on Firefox Android
+  try {
+    const res = await fetch(dataUrlOrPath);
+    if (res.ok) {
+      let blob = await res.blob();
+      if (isVideoHint && (!blob.type || blob.type === 'application/octet-stream')) {
+        blob = new Blob([blob], { type: 'video/mp4' });
+      }
+      if (blob.size > 0) {
+        const url = URL.createObjectURL(blob);
+        objectUrlCache.set(fp, url);
+        objectUrlCache.set(`v:${fp}`, url);
+        return url;
+      }
+    }
+  } catch {
+    // Fall back to synchronous decoder below
+  }
+
+  return getPlayableMediaUrl(dataUrlOrPath, isVideoHint);
+}
+
+export async function getPlayableBlobUrlWithMime(
+  dataUrlOrPath: string,
+  mimeOverride: string
+): Promise<string | null> {
+  if (!dataUrlOrPath || !mimeOverride) return null;
+  if (!dataUrlOrPath.startsWith('data:') && !dataUrlOrPath.startsWith('blob:')) {
+    return null;
+  }
+  const altKey = `mime:${mimeOverride}:${dataUrlCacheKey(dataUrlOrPath)}`;
+  const cached = objectUrlCache.get(altKey);
+  if (cached) return cached;
+  try {
+    const res = await fetch(dataUrlOrPath);
+    if (!res.ok) return null;
+    const rawBlob = await res.blob();
+    if (!rawBlob || rawBlob.size <= 0) return null;
+    const retyped = new Blob([rawBlob], { type: mimeOverride });
+    const url = URL.createObjectURL(retyped);
+    objectUrlCache.set(altKey, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 export function getCachedThumbnail(cacheKey: string): string | undefined {
   return thumbnailCache.get(cacheKey);
 }

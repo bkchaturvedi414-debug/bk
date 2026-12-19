@@ -26,6 +26,7 @@ import {
   registerPlayableMediaUrl,
   registerTrackedObjectUrl,
 } from '../utils/mediaThumbnail';
+import { compressVideoIfNeeded } from '../utils/videoCompressor';
 import { BottomSheet } from './BottomSheet';
 
 interface CampaignFormSheetProps {
@@ -352,11 +353,13 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
         }
 
         const nextMediaRefId = `media-${Date.now()}`;
-        const normalizedBlob: Blob =
+        let workingBlob: Blob =
           file.type && file.type !== 'application/octet-stream'
             ? file
             : new Blob([file], { type: isVideoFile ? 'video/mp4' : 'image/jpeg' });
-        const previewUrl = registerTrackedObjectUrl(URL.createObjectURL(normalizedBlob));
+        let previewUrl = registerTrackedObjectUrl(URL.createObjectURL(workingBlob));
+        let preCapturedThumb: string | undefined;
+        let preCapturedDur: number | undefined;
 
         setMediaFilename(file.name || (isVideoFile ? 'video.mp4' : 'photo.jpg'));
         setMediaRefId(nextMediaRefId);
@@ -366,17 +369,51 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
         setCustomMediaDataUrl(previewUrl);
         mediaFreshlyPickedRef.current = true;
 
-        const saveBlobPromise = saveRawBlobToIDB(nextMediaRefId, normalizedBlob);
-        const thumbPromise = captureThumbnailAndDuration(
-          previewUrl,
-          nextMediaRefId,
-          !isVideoFile
-        ).catch(() => ({
-          thumbnailDataUrl: undefined,
-          durationSeconds: undefined,
-        }));
+        // Auto-shrink larger videos so they upload fast, stay saved forever, and never crash Firefox Android
+        if (isVideoFile && workingBlob.size > 1.8 * 1024 * 1024) {
+          setMediaNotice(`Video compress ho raha hai (${sizeMb} MB → chhota size)...`);
+          const comp = await compressVideoIfNeeded(workingBlob, nextMediaRefId, (pct) => {
+            if (pickSeq === filePickSeqRef.current) {
+              setMediaNotice(
+                `Video compress ho raha hai (${sizeMb} MB → chhota size)... ${pct}%`
+              );
+            }
+          });
+          if (pickSeq !== filePickSeqRef.current) return;
+          if (comp.thumbnailDataUrl) {
+            preCapturedThumb = comp.thumbnailDataUrl;
+            setCustomThumbnailDataUrl(comp.thumbnailDataUrl);
+          }
+          if (comp.durationSeconds) {
+            preCapturedDur = comp.durationSeconds;
+            setCapturedDurationSec(comp.durationSeconds);
+          }
+          if (comp.compressed) {
+            workingBlob = comp.blob;
+            previewUrl = registerTrackedObjectUrl(URL.createObjectURL(workingBlob));
+            setCustomMediaDataUrl(previewUrl);
+            const newMb = (comp.finalBytes / (1024 * 1024)).toFixed(1);
+            setMediaNotice(`Video ready: ${sizeMb} MB → ${newMb} MB (safe & fast sync)`);
+          } else {
+            setMediaNotice(null);
+          }
+        }
 
-        if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
+        const effectiveBytes = workingBlob.size;
+        const effectiveMb = (effectiveBytes / (1024 * 1024)).toFixed(1);
+
+        const saveBlobPromise = saveRawBlobToIDB(nextMediaRefId, workingBlob);
+        const thumbPromise = preCapturedThumb
+          ? Promise.resolve({
+              thumbnailDataUrl: preCapturedThumb,
+              durationSeconds: preCapturedDur,
+            })
+          : captureThumbnailAndDuration(previewUrl, nextMediaRefId, !isVideoFile).catch(() => ({
+              thumbnailDataUrl: undefined,
+              durationSeconds: preCapturedDur,
+            }));
+
+        if (effectiveBytes > MAX_CLOUD_MEDIA_FILE_BYTES) {
           const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);
           if (pickSeq !== filePickSeqRef.current) return;
           if (captured.durationSeconds) setCapturedDurationSec(captured.durationSeconds);
@@ -386,12 +423,12 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
             return;
           }
           setMediaNotice(
-            `Ye file ${sizeMb} MB ki hai — sirf is phone par save hogi. Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
+            `Ye file ${effectiveMb} MB ki hai — sirf is phone par save hogi. Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
           );
           return;
         }
 
-        const dataUrlPromise = blobToDataUrl(normalizedBlob, 15000);
+        const dataUrlPromise = blobToDataUrl(workingBlob, 18000);
         const [savedOk, rawDataUrl, captured] = await Promise.all([
           saveBlobPromise,
           dataUrlPromise,

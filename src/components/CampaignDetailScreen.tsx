@@ -35,6 +35,7 @@ import {
   registerPlayableMediaUrl,
   registerTrackedObjectUrl,
 } from '../utils/mediaThumbnail';
+import { compressVideoIfNeeded } from '../utils/videoCompressor';
 import { AdCreativeVisual } from './AdCreativeVisual';
 import { BottomSheet } from './BottomSheet';
 import {
@@ -278,22 +279,52 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
         }
 
         const nextRefId = `media-${Date.now()}`;
-        const normalizedBlob: Blob =
+        let workingBlob: Blob =
           file.type && file.type !== 'application/octet-stream'
             ? file
             : new Blob([file], { type: isVideoFile ? 'video/mp4' : 'image/jpeg' });
-        const previewUrl = registerTrackedObjectUrl(URL.createObjectURL(normalizedBlob));
+        let previewUrl = registerTrackedObjectUrl(URL.createObjectURL(workingBlob));
         const safeName = file.name || (isVideoFile ? 'video.mp4' : 'photo.jpg');
+        let preCapturedThumb: string | undefined;
+        let preCapturedDur: number | undefined;
 
-        const saveBlobPromise = saveRawBlobToIDB(nextRefId, normalizedBlob);
-        const thumbPromise = captureThumbnailAndDuration(previewUrl, nextRefId, isImg).catch(
-          () => ({
-            thumbnailDataUrl: undefined,
-            durationSeconds: undefined,
-          })
-        );
+        if (isVideoFile && workingBlob.size > 1.8 * 1024 * 1024) {
+          setMediaUploadNotice(`Video compress ho raha hai (${sizeMb} MB → chhota size)...`);
+          const comp = await compressVideoIfNeeded(workingBlob, nextRefId, (pct) => {
+            if (pickSeq === mediaPickSeqRef.current) {
+              setMediaUploadNotice(
+                `Video compress ho raha hai (${sizeMb} MB → chhota size)... ${pct}%`
+              );
+            }
+          });
+          if (pickSeq !== mediaPickSeqRef.current) return;
+          if (comp.thumbnailDataUrl) preCapturedThumb = comp.thumbnailDataUrl;
+          if (comp.durationSeconds) preCapturedDur = comp.durationSeconds;
+          if (comp.compressed) {
+            workingBlob = comp.blob;
+            previewUrl = registerTrackedObjectUrl(URL.createObjectURL(workingBlob));
+            const newMb = (comp.finalBytes / (1024 * 1024)).toFixed(1);
+            setMediaUploadNotice(`Video ready: ${sizeMb} MB → ${newMb} MB (safe & fast sync)`);
+          } else {
+            setMediaUploadNotice(null);
+          }
+        }
 
-        if (file.size > MAX_CLOUD_MEDIA_FILE_BYTES) {
+        const effectiveBytes = workingBlob.size;
+        const effectiveMb = (effectiveBytes / (1024 * 1024)).toFixed(1);
+
+        const saveBlobPromise = saveRawBlobToIDB(nextRefId, workingBlob);
+        const thumbPromise = preCapturedThumb
+          ? Promise.resolve({
+              thumbnailDataUrl: preCapturedThumb,
+              durationSeconds: preCapturedDur,
+            })
+          : captureThumbnailAndDuration(previewUrl, nextRefId, isImg).catch(() => ({
+              thumbnailDataUrl: undefined,
+              durationSeconds: preCapturedDur,
+            }));
+
+        if (effectiveBytes > MAX_CLOUD_MEDIA_FILE_BYTES) {
           const [savedOk, captured] = await Promise.all([saveBlobPromise, thumbPromise]);
           if (pickSeq !== mediaPickSeqRef.current) return;
           if (!savedOk) {
@@ -316,12 +347,12 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
           }));
           setIsUpdatingMedia(false);
           setMediaUploadNotice(
-            `Video is phone par save ho gaya (${sizeMb} MB). Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
+            `Video is phone par save ho gaya (${effectiveMb} MB). Doosre phones me sync karne ke liye 22 MB se chhota video chunein.`
           );
           return;
         }
 
-        const dataUrlPromise = blobToDataUrl(normalizedBlob, 15000);
+        const dataUrlPromise = blobToDataUrl(workingBlob, 18000);
         const [savedOk, rawDataUrl, captured] = await Promise.all([
           saveBlobPromise,
           dataUrlPromise,
