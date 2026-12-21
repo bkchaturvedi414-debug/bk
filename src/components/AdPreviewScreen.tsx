@@ -21,7 +21,28 @@ import {
   FacebookCircleIcon,
   FacebookShareArrowIcon,
   InstagramOutlineIcon,
+  MonitorMiniIcon,
 } from './MetaIcons';
+
+const FACEBOOK_FORMATS = [
+  'Mobile feed',
+  'News Feed',
+  'Facebook profile feed',
+  'Facebook notifications – mobile',
+  'Facebook in-stream reels – Mobile',
+  'Facebook in-stream reels',
+  'Marketplace – mobile',
+  'Facebook Reels – Mobile',
+  'Facebook Stories',
+] as const;
+
+type FacebookFormatLabel = (typeof FACEBOOK_FORMATS)[number];
+
+const isVerticalFacebookFormat = (format: FacebookFormatLabel) =>
+  format === 'Facebook in-stream reels – Mobile' ||
+  format === 'Facebook in-stream reels' ||
+  format === 'Facebook Reels – Mobile' ||
+  format === 'Facebook Stories';
 
 interface AdPreviewScreenProps {
   campaign: Campaign;
@@ -42,7 +63,10 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
 }) => {
   const { creative } = campaign;
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [activePlacement, setActivePlacement] = useState<'feed' | 'stories'>('feed');
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [activePlacement, setActivePlacement] = useState<'feed' | 'stories' | 'native'>('feed');
+  const [selectedFormat, setSelectedFormat] = useState<FacebookFormatLabel>('Mobile feed');
+  const [formatsModalOpen, setFormatsModalOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -115,17 +139,33 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     }
   }, [isMissingCustomMedia, isPlaying]);
 
-  // Pause video cleanly when switching placement or leaving Ad Preview
+  // Brief Meta-style loading spinner matching transition into Ad preview
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setIsInitialLoading(false);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Pause video cleanly when switching placement, format, or leaving Ad Preview
   useEffect(() => {
     return () => {
       videoRef.current?.pause();
     };
-  }, [activePlacement]);
+  }, [activePlacement, selectedFormat]);
 
-  const switchPlacement = (next: 'feed' | 'stories') => {
+  const switchPlacement = (next: 'feed' | 'stories' | 'native') => {
     videoRef.current?.pause();
     setIsPlaying(false);
     setActivePlacement(next);
+  };
+
+  const handleSelectFacebookFormat = (format: FacebookFormatLabel) => {
+    videoRef.current?.pause();
+    setIsPlaying(false);
+    setSelectedFormat(format);
+    setActivePlacement('feed');
+    setFormatsModalOpen(false);
   };
 
   // Sync play/pause for non-video fallback only
@@ -210,6 +250,29 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     setNewComment('');
   };
 
+  if (isInitialLoading) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 bg-white">
+        <header className="shrink-0 h-[3.125rem] px-[0.75rem] bg-white flex items-center gap-[0.75rem]">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to campaign details"
+            className="w-[2.25rem] h-[2.25rem] -ml-[0.25rem] rounded-full flex items-center justify-center text-[#1c1e21] hover:bg-black/5"
+          >
+            <ArrowLeft className="w-[1.25rem] h-[1.25rem] stroke-[1.9]" />
+          </button>
+          <h1 className="text-[1.0625rem] font-medium text-[#1c1e21]">Ad preview</h1>
+        </header>
+        <div className="flex-1 flex items-center justify-center bg-white">
+          <div className="w-[34px] h-[34px] rounded-full border-[3px] border-[#e4e6eb] border-t-[#1868db] animate-spin" />
+        </div>
+      </div>
+    );
+  }
+
+  const isVerticalFormat = isVerticalFacebookFormat(selectedFormat);
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-white relative animate-[slideInRight_300ms_cubic-bezier(0.22,1,0.36,1)]">
       {/* Top White App Bar */}
@@ -227,29 +290,114 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
 
       {/* Scrollable Placement Previews */}
       <div className="flex-1 overflow-y-auto no-scrollbar bg-white">
-        {/* Placement 1 Header Bar: MOBILE FEED */}
-        <button
-          type="button"
-          onClick={() => switchPlacement('feed')}
-          className="w-full px-3.5 py-2.5 bg-[#dde1e7] border-y border-[#d2d7df] flex items-center justify-between text-left"
-        >
-          <div className="flex items-center gap-2">
-            <FacebookCircleIcon className="w-5 h-5 text-[#4b4f56]" />
-            <span className="text-[12px] font-medium tracking-wider text-[#4b4f56] uppercase">
-              MOBILE FEED
+        {/* Placement 1 Header Bar: dynamic Facebook format (default MOBILE FEED) */}
+        <div className="w-full px-3.5 py-2.5 bg-[#dde1e7] border-y border-[#d2d7df] flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => switchPlacement('feed')}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+          >
+            <FacebookCircleIcon className="w-5 h-5 text-[#4b4f56] shrink-0" />
+            <span className="text-[12px] font-medium tracking-wider text-[#4b4f56] uppercase truncate">
+              {selectedFormat}
             </span>
-          </div>
-          <SlidersHorizontal
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowPrimaryText((v) => !v);
-            }}
-            className="w-4 h-4 text-[#4b4f56]"
-          />
-        </button>
+          </button>
+          <button
+            type="button"
+            onClick={() => setFormatsModalOpen(true)}
+            aria-label="Choose Facebook format"
+            className="w-7 h-7 -mr-1 rounded-full flex items-center justify-center text-[#4b4f56] hover:bg-black/5 shrink-0"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+        </div>
 
-        {/* Facebook Mobile Feed Card on pure white surround matching Video frame_024 */}
-        {activePlacement === 'feed' && (
+        {/* Facebook Mobile Feed / Reels / Marketplace / Notifications Card */}
+        {activePlacement === 'feed' && isVerticalFormat && (
+          <div className="p-4 flex justify-center bg-[#f0f2f5]">
+            <div
+              className="w-[290px] aspect-[9/16] rounded-2xl overflow-hidden bg-black relative shadow-lg cursor-pointer"
+              onClick={togglePlayPause}
+            >
+              <AdCreativeVisual
+                creative={creative}
+                size="story"
+                isPlaying={isPlaying}
+                isMuted={isMuted}
+                videoRef={videoRef}
+                onVideoPlayStateChange={setIsPlaying}
+                onVideoTimeUpdate={(cur, dur) => {
+                  setElapsedSec(cur);
+                  if (dur && Number.isFinite(dur)) setTotalSec(Math.max(1, Math.round(dur)));
+                }}
+                onVideoEnded={() => {
+                  setIsPlaying(false);
+                  setElapsedSec(0);
+                }}
+              />
+
+              {(isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady)) && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none">
+                  <div className="px-3.5 py-2 rounded-full bg-black/75 text-white text-[12px] font-medium flex items-center gap-2 shadow">
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                    <span>Loading {creative.mediaType === 'Image' ? 'photo' : 'video'}...</span>
+                  </div>
+                </div>
+              )}
+
+              {!isPlaying && !isLoadingCloudMedia && !isMissingCustomMedia && creative.mediaType === 'Video' && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/10 pointer-events-none">
+                  <div className="w-13 h-13 rounded-full bg-black/45 border border-white/60 flex items-center justify-center text-white shadow-md">
+                    <Play className="w-6 h-6 fill-white ml-0.5" />
+                  </div>
+                </div>
+              )}
+
+              <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/65 to-transparent flex items-center justify-between text-white">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-full overflow-hidden border border-white/40 shrink-0">
+                    <AdCreativeVisual creative={creative} size="avatar" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-bold leading-none truncate">{creative.pageName}</div>
+                    <div className="text-[10px] text-white/80 mt-0.5">{selectedFormat}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsMuted((m) => !m);
+                  }}
+                  aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                  className="w-7 h-7 flex items-center justify-center shrink-0"
+                >
+                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </div>
+
+              <div
+                className="absolute bottom-4 inset-x-3 flex flex-col gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {creative.primaryText && (
+                  <p className="text-[11.5px] text-white/95 line-clamp-2 drop-shadow leading-snug">
+                    {creative.primaryText}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDestinationSheetOpen(true)}
+                  className="w-full py-2 rounded-lg bg-[#1877f2] text-white text-[13px] font-semibold shadow-md"
+                >
+                  {creative.ctaLabel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activePlacement === 'feed' && !isVerticalFormat && (
           <div className="bg-white px-9 py-2">
             <div className="bg-white">
               {/* Post Header */}
@@ -587,7 +735,99 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
             </div>
           </div>
         )}
+
+        {/* Placement 3 Header Bar: MOBILE NATIVE matching reference video 0:29 */}
+        <button
+          type="button"
+          onClick={() => switchPlacement(activePlacement === 'native' ? 'feed' : 'native')}
+          className="w-full px-3.5 py-2.5 mt-1 bg-[#dde1e7] border-y border-[#d2d7df] flex items-center justify-between text-left"
+        >
+          <div className="flex items-center gap-2">
+            <MonitorMiniIcon className="w-5 h-5 text-[#4b4f56]" />
+            <span className="text-[12px] font-medium tracking-wider text-[#4b4f56] uppercase">
+              MOBILE NATIVE
+            </span>
+          </div>
+          <SlidersHorizontal className="w-4 h-4 text-[#4b4f56]" />
+        </button>
+
+        {activePlacement === 'native' && (
+          <div className="p-4 bg-[#f0f2f5]">
+            <div className="bg-white rounded-xl border border-[#dce1e7] p-3 flex items-center gap-3 shadow-xs">
+              <div className="w-16 h-16 rounded-lg overflow-hidden bg-[#18191a] shrink-0">
+                <AdCreativeVisual creative={creative} size="thumb" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] font-medium text-[#65676b] uppercase tracking-wide">
+                  Sponsored · Native
+                </div>
+                <div className="text-[14px] font-semibold text-[#1c1e21] truncate mt-0.5">
+                  {creative.headline || creative.pageName}
+                </div>
+                <div className="text-[12px] text-[#65676b] truncate">
+                  {creative.destinationUrl}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDestinationSheetOpen(true)}
+                className="px-3 py-1.5 rounded-full bg-[#1877f2] text-white text-[12px] font-semibold shrink-0"
+              >
+                {creative.ctaLabel}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Centered Facebook formats modal matching reference video 0:26–0:33 */}
+      {formatsModalOpen && (
+        <div
+          className="absolute inset-0 z-40 bg-black/50 flex items-center justify-center p-5"
+          onClick={() => setFormatsModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-[330px] max-h-[82%] bg-white rounded-[8px] shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[#e4e6eb] flex items-center justify-between">
+              <h2 className="text-[18px] font-semibold text-[#1c1e21]">Facebook formats</h2>
+              <button
+                type="button"
+                onClick={() => setFormatsModalOpen(false)}
+                aria-label="Close formats menu"
+                className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-[#65676b] hover:bg-black/5"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-[#eef0f3]">
+              {FACEBOOK_FORMATS.map((format) => {
+                const isSelected = selectedFormat === format;
+                return (
+                  <button
+                    key={format}
+                    type="button"
+                    onClick={() => handleSelectFacebookFormat(format)}
+                    className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-black/[0.02]"
+                  >
+                    <span className="text-[15px] text-[#1c1e21] leading-snug">{format}</span>
+                    <span
+                      className={`w-[21px] h-[21px] rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        isSelected ? 'border-[#1868db]' : 'border-[#65676b]'
+                      }`}
+                    >
+                      {isSelected && (
+                        <span className="w-[10px] h-[10px] rounded-full bg-[#1868db]" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Feedback */}
       {toastMsg && (

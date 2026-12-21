@@ -20,6 +20,7 @@ import { CampaignDetailScreen } from './components/CampaignDetailScreen';
 import { CampaignFormSheet } from './components/CampaignFormSheet';
 import { DashboardScreen, type BottomNavStyle } from './components/DashboardScreen';
 import { EditAdCreativeScreen } from './components/EditAdCreativeScreen';
+import { EditSetupScreen } from './components/EditSetupScreen';
 import { PaymentActivityScreen } from './components/PaymentActivityScreen';
 import { SelectAccountScreen } from './components/SelectAccountScreen';
 import { TransactionDetailScreen } from './components/TransactionDetailScreen';
@@ -483,6 +484,7 @@ export default function App() {
           initialDateFilter={store.dateFilter}
           onBack={goBack}
           onOpenEditCampaign={(c) => setFormState({ open: true, mode: 'edit', campaign: c })}
+          onOpenEditSetup={(c) => navigateTo({ name: 'edit_setup', campaignId: c.id })}
           onDuplicateCampaign={(id) => {
             const copy = store.duplicateCampaign(id);
             if (copy) {
@@ -506,6 +508,25 @@ export default function App() {
       );
     }
 
+    if (currentRoute.name === 'edit_setup') {
+      const campaign = store.campaigns.find((c) => c.id === currentRoute.campaignId);
+      if (campaign) {
+        const setupAccount =
+          store.accounts.find((a) => a.id === campaign.accountId) || store.currentAccount;
+        return (
+          <EditSetupScreen
+            account={setupAccount}
+            campaign={campaign}
+            onBack={goBack}
+            onUpdateCampaign={store.updateCampaign}
+            onOpenEditAdCreative={(id) => navigateTo({ name: 'edit_ad_creative', campaignId: id })}
+            onUploadMedia={store.uploadMediaToCloud}
+            cloudUserUid={store.cloudUser?.uid || null}
+          />
+        );
+      }
+    }
+
     if (currentRoute.name === 'edit_ad_creative') {
       const campaign = store.campaigns.find((c) => c.id === currentRoute.campaignId);
       if (campaign) {
@@ -513,6 +534,7 @@ export default function App() {
           <EditAdCreativeScreen
             campaign={campaign}
             onBack={goBack}
+            onPreviewAd={() => navigateTo({ name: 'ad_preview', campaignId: campaign.id })}
             onPublish={(patch) => {
               store.updateCampaign(campaign.id, (prev) => ({
                 ...prev,

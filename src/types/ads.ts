@@ -146,6 +146,7 @@ export type ScreenRoute =
   | { name: 'dashboard' }
   | { name: 'select_account' }
   | { name: 'campaign_detail'; campaignId: string }
+  | { name: 'edit_setup'; campaignId: string }
   | { name: 'edit_ad_creative'; campaignId: string }
   | { name: 'ad_preview'; campaignId: string }
   | { name: 'billing'; accountId: string }

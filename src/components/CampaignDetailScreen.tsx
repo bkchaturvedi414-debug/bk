@@ -56,6 +56,7 @@ interface CampaignDetailScreenProps {
   initialDateFilter: DateFilterKey;
   onBack: () => void;
   onOpenEditCampaign: (campaign: Campaign) => void;
+  onOpenEditSetup?: (campaign: Campaign) => void;
   onDuplicateCampaign: (campaignId: string) => void;
   onToggleCampaignStatus: (campaignId: string) => void;
   onDeleteCampaign: (campaignId: string) => void;
@@ -78,6 +79,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
   initialDateFilter,
   onBack,
   onOpenEditCampaign,
+  onOpenEditSetup,
   onDuplicateCampaign,
   onToggleCampaignStatus,
   onDeleteCampaign,
@@ -692,7 +694,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
             <h2 className="text-[1.125rem] font-bold text-[#1c1e21]">Setup</h2>
             <button
               type="button"
-              onClick={() => onOpenEditCampaign(campaign)}
+              onClick={() => (onOpenEditSetup ? onOpenEditSetup(campaign) : onOpenEditCampaign(campaign))}
               className="text-[0.90625rem] font-normal text-[#1868db]"
             >
               Edit setup

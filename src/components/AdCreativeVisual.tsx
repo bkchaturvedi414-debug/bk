@@ -54,6 +54,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   const [thumbLoadError, setThumbLoadError] = useState(false);
   const [mediaLoadError, setMediaLoadError] = useState(false);
   const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
+  const [videoHasFrame, setVideoHasFrame] = useState(false);
   const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | undefined>(() =>
     isVideo && customSrc && !customSrc.startsWith('data:') ? customSrc : undefined
   );
@@ -72,6 +73,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     setMediaLoadError(false);
     setThumbLoadError(false);
     setHasPlayedOnce(false);
+    setVideoHasFrame(false);
     mimeRetryAttemptedRef.current = false;
     thumbVideoCapturedRef.current = false;
     setSavedThumbBroken(isThumbKnownBroken(creative.customThumbnailDataUrl));
@@ -249,10 +251,22 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
                 }
               }}
               onLoadedData={(e) => {
-                tryCaptureFromVisibleVideo(e.currentTarget);
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoHasFrame(true);
+                }
+                tryCaptureFromVisibleVideo(v);
               }}
               onSeeked={(e) => {
                 tryCaptureFromVisibleVideo(e.currentTarget);
+              }}
+              onPlaying={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoHasFrame(true);
+                }
+                setHasPlayedOnce(true);
+                onVideoPlayStateChange?.(true);
               }}
               onPlay={() => {
                 setHasPlayedOnce(true);
@@ -292,7 +306,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
                 onVideoEnded?.();
               }}
             />
-            {!hasPlayedOnce && thumbSrc && !thumbLoadError && (
+            {!(hasPlayedOnce && videoHasFrame) && thumbSrc && !thumbLoadError && (
               <img
                 src={thumbSrc}
                 alt={creative.adName}

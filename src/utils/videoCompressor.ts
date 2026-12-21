@@ -1,4 +1,8 @@
-import { emitCapturedThumbnail, isImageDataUrlBlack } from './mediaThumbnail';
+import {
+  emitCapturedThumbnail,
+  isFirefoxAndroidBrowser,
+  isImageDataUrlBlack,
+} from './mediaThumbnail';
 
 export interface VideoCompressionResult {
   blob: Blob;
@@ -50,7 +54,47 @@ function makeEven(n: number): number {
   return rounded % 2 === 0 ? rounded : rounded - 1;
 }
 
-function captureCanvasThumb(canvas: HTMLCanvasElement): { dataUrl?: string; maxLuma: number } {
+function sampleCanvasLuma(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number
+): { avgLuma: number; maxLuma: number; isBlack: boolean } {
+  try {
+    const sw = Math.max(1, w);
+    const sh = Math.max(1, h);
+    const data = ctx.getImageData(0, 0, sw, sh).data;
+    const stepX = sw <= 32 ? 1 : Math.max(1, Math.floor(sw / 18));
+    const stepY = sh <= 32 ? 1 : Math.max(1, Math.floor(sh / 18));
+    let sum = 0;
+    let count = 0;
+    let maxLuma = 0;
+    let opaqueCount = 0;
+
+    for (let y = 0; y < sh; y += stepY) {
+      for (let x = 0; x < sw; x += stepX) {
+        const idx = (y * sw + x) * 4;
+        if (data[idx + 3] > 16) opaqueCount++;
+        const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (luma > maxLuma) maxLuma = luma;
+        sum += luma;
+        count++;
+      }
+    }
+
+    if (opaqueCount === 0) {
+      return { avgLuma: 0, maxLuma: 0, isBlack: true };
+    }
+    const avgLuma = count > 0 ? sum / count : 0;
+    const isBlack = maxLuma < 14 && avgLuma < 5;
+    return { avgLuma, maxLuma, isBlack };
+  } catch {
+    return { avgLuma: 0, maxLuma: 0, isBlack: true };
+  }
+}
+
+function captureCanvasThumb(
+  canvas: HTMLCanvasElement
+): { dataUrl?: string; maxLuma: number; isBlack: boolean } {
   try {
     const scale = Math.min(1, 320 / Math.max(canvas.width || 1, canvas.height || 1));
     const tw = Math.max(1, Math.round(canvas.width * scale));
@@ -59,32 +103,146 @@ function captureCanvasThumb(canvas: HTMLCanvasElement): { dataUrl?: string; maxL
     thumbCanvas.width = tw;
     thumbCanvas.height = th;
     const tctx = thumbCanvas.getContext('2d');
-    if (!tctx) return { maxLuma: 0 };
+    if (!tctx) return { maxLuma: 0, isBlack: true };
     tctx.drawImage(canvas, 0, 0, tw, th);
-    const data = tctx.getImageData(0, 0, tw, th).data;
-    let maxLuma = 0;
-    let sum = 0;
-    let count = 0;
-    for (let i = 0; i < data.length; i += 16) {
-      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      if (luma > maxLuma) maxLuma = luma;
-      sum += luma;
-      count++;
-    }
-    const avg = count > 0 ? sum / count : 0;
-    if (maxLuma < 12 && avg < 4) return { maxLuma };
-    return { dataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72), maxLuma };
+    const metrics = sampleCanvasLuma(tctx, tw, th);
+    if (metrics.isBlack) return { maxLuma: metrics.maxLuma, isBlack: true };
+    return {
+      dataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72),
+      maxLuma: metrics.maxLuma,
+      isBlack: false,
+    };
   } catch {
-    return { maxLuma: 0 };
+    return { maxLuma: 0, isBlack: true };
   }
 }
 
 /**
- * Automatically shrinks large phone videos on-device (480p–540p, VP8/MP4) so they:
- *  - finish uploading in a few seconds instead of stalling mobile networks,
- *  - never OOM Firefox Android during base64/blob playback, and
- *  - capture a real non-black JPEG thumbnail directly from the decoded frame.
- * Always falls back safely to the original Blob if compression fails or doesn't save space.
+ * Decodes a real frame from the finished compressed Blob to guarantee it is NOT
+ * a solid-black/blank MediaRecorder output before we ever replace the user's video.
+ */
+async function verifyVideoBlobNotBlack(blob: Blob): Promise<boolean> {
+  if (typeof document === 'undefined' || !blob || blob.size <= 0) return false;
+  const url = URL.createObjectURL(blob);
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText =
+    'position:fixed;left:0;top:0;width:48px;height:48px;opacity:0.004;pointer-events:none;overflow:hidden;z-index:-9999;';
+  const v = document.createElement('video');
+  v.muted = true;
+  v.defaultMuted = true;
+  v.playsInline = true;
+  v.setAttribute('muted', '');
+  v.setAttribute('playsinline', '');
+  v.setAttribute('webkit-playsinline', '');
+  v.preload = 'auto';
+  v.style.cssText = 'width:48px;height:48px;object-fit:cover;display:block;';
+  host.appendChild(v);
+  document.body.appendChild(host);
+
+  try {
+    return await new Promise<boolean>((resolve) => {
+      let done = false;
+      const finish = (ok: boolean) => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = window.setTimeout(() => finish(false), 3500);
+
+      const checkFrame = (): boolean => {
+        try {
+          if (!v.videoWidth || !v.videoHeight) return false;
+          const c = document.createElement('canvas');
+          c.width = 48;
+          c.height = 48;
+          const ctx = c.getContext('2d');
+          if (!ctx) return false;
+          ctx.drawImage(v, 0, 0, 48, 48);
+          const m = sampleCanvasLuma(ctx, 48, 48);
+          return !m.isBlack;
+        } catch {
+          return false;
+        }
+      };
+
+      const probe = async () => {
+        if (done) return;
+        if (checkFrame()) {
+          finish(true);
+          return;
+        }
+        try {
+          const target =
+            Number.isFinite(v.duration) && v.duration > 0.6
+              ? Math.min(0.8, v.duration * 0.25)
+              : 0.2;
+          v.currentTime = target;
+          await new Promise<void>((res) => {
+            const t = window.setTimeout(res, 650);
+            v.addEventListener(
+              'seeked',
+              () => {
+                window.clearTimeout(t);
+                res();
+              },
+              { once: true }
+            );
+          });
+        } catch {
+          // Proceed to final check
+        }
+        if (checkFrame()) {
+          finish(true);
+          return;
+        }
+        try {
+          await v.play();
+          await new Promise<void>((res) => window.setTimeout(res, 220));
+          v.pause();
+        } catch {
+          // Ignore autoplay refusal
+        }
+        finish(checkFrame());
+      };
+
+      v.addEventListener('loadeddata', () => void probe(), { once: true });
+      v.addEventListener('canplay', () => void probe(), { once: true });
+      v.addEventListener('error', () => finish(false), { once: true });
+      v.src = url;
+      try {
+        v.load();
+      } catch {
+        finish(false);
+      }
+    });
+  } finally {
+    try {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } catch {
+      // Ignore cleanup errors
+    }
+    try {
+      host.remove();
+    } catch {
+      // Ignore DOM removal errors
+    }
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+}
+
+/**
+ * Automatically shrinks large phone videos on-device (480p–540p, VP8/MP4) when the
+ * browser can reliably encode real non-black frames.
+ * Skips canvas re-encoding on Firefox Android (GeckoView produces black WebM outputs)
+ * and always verifies non-black pixels both before recording and on the final Blob.
  */
 export async function compressVideoIfNeeded(
   inputBlob: Blob,
@@ -102,6 +260,7 @@ export async function compressVideoIfNeeded(
   if (
     typeof document === 'undefined' ||
     typeof MediaRecorder === 'undefined' ||
+    isFirefoxAndroidBrowser() ||
     originalBytes <= COMPRESS_TRIGGER_BYTES
   ) {
     return passthrough;
@@ -113,7 +272,7 @@ export async function compressVideoIfNeeded(
   }
 
   const tempUrl = URL.createObjectURL(inputBlob);
-  // Mount inside viewport at opacity 0.004 so GeckoView/WebRender decodes every frame
+  // Mount inside viewport at opacity 0.004 so browsers actively decode every frame
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   host.style.cssText =
@@ -139,6 +298,7 @@ export async function compressVideoIfNeeded(
   let capturedThumb: string | undefined;
   let bestThumbLuma = 0;
   let videoDuration = 0;
+  let nonBlackFrameCount = 0;
 
   const stopStreamTracks = (s: MediaStream | null) => {
     if (!s) return;
@@ -198,6 +358,65 @@ export async function compressVideoIfNeeded(
       return passthrough;
     }
 
+    // Confirm this browser can actually paint non-black decoded pixels onto canvas before recording
+    const canPaintRealPixels = await (async (): Promise<boolean> => {
+      try {
+        video.muted = true;
+        await video.play();
+      } catch {
+        return false;
+      }
+      const deadline = Date.now() + 1800;
+      let goodChecks = 0;
+      while (Date.now() < deadline) {
+        try {
+          ctx.drawImage(video, 0, 0, outW, outH);
+          const check = sampleCanvasLuma(ctx, outW, outH);
+          if (!check.isBlack) {
+            goodChecks++;
+            if (goodChecks >= 2) {
+              const snap = captureCanvasThumb(canvas);
+              if (snap.dataUrl && !snap.isBlack && snap.maxLuma > bestThumbLuma) {
+                bestThumbLuma = snap.maxLuma;
+                capturedThumb = snap.dataUrl;
+              }
+              return true;
+            }
+          }
+        } catch {
+          // Wait for next frame
+        }
+        await new Promise<void>((res) => window.setTimeout(res, 90));
+      }
+      return false;
+    })();
+
+    if (!canPaintRealPixels) {
+      return {
+        ...passthrough,
+        durationSeconds: videoDuration > 0 ? Math.max(1, Math.round(videoDuration)) : undefined,
+      };
+    }
+
+    // Reset back to frame 0 cleanly for recording
+    try {
+      video.pause();
+      video.currentTime = 0;
+      await new Promise<void>((res) => {
+        const t = window.setTimeout(res, 500);
+        video.addEventListener(
+          'seeked',
+          () => {
+            window.clearTimeout(t);
+            res();
+          },
+          { once: true }
+        );
+      });
+    } catch {
+      // Proceed from current position
+    }
+
     const targetDur = Math.max(5, videoDuration || 15);
     const rawBps = Math.round((TARGET_OUTPUT_BYTES * 8) / targetDur) - 64_000;
     const videoBitsPerSecond = Math.max(300_000, Math.min(820_000, rawBps));
@@ -205,14 +424,14 @@ export async function compressVideoIfNeeded(
     canvasStream = canvas.captureStream(24);
     const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
-    // Preserve audio when the browser supports captureStream() on the media element
     try {
-      const capFn = (
-        video as HTMLVideoElement & {
-          captureStream?: () => MediaStream;
-          mozCaptureStream?: () => MediaStream;
-        }
-      ).captureStream ||
+      const capFn =
+        (
+          video as HTMLVideoElement & {
+            captureStream?: () => MediaStream;
+            mozCaptureStream?: () => MediaStream;
+          }
+        ).captureStream ||
         (
           video as HTMLVideoElement & {
             mozCaptureStream?: () => MediaStream;
@@ -277,33 +496,39 @@ export async function compressVideoIfNeeded(
           finishRecording(null);
           return;
         }
-        const outMime = (
-          recorder?.mimeType ||
-          chosenMime ||
-          'video/webm'
-        ).split(';')[0];
+        const outMime = (recorder?.mimeType || chosenMime || 'video/webm').split(';')[0];
         finishRecording(new Blob(chunks, { type: outMime || 'video/webm' }));
       };
 
       let lastPct = -1;
       let frameCount = 0;
 
+      const drawAndSample = () => {
+        ctx.drawImage(video, 0, 0, outW, outH);
+        frameCount++;
+        if (frameCount <= 24 || frameCount % 12 === 0) {
+          const check = sampleCanvasLuma(ctx, outW, outH);
+          if (!check.isBlack) {
+            nonBlackFrameCount++;
+          }
+        }
+        if (
+          frameCount === 4 ||
+          frameCount === 18 ||
+          (video.currentTime > 0.6 && video.currentTime < 1.8 && bestThumbLuma < 35)
+        ) {
+          const snap = captureCanvasThumb(canvas);
+          if (snap.dataUrl && !snap.isBlack && snap.maxLuma > bestThumbLuma) {
+            bestThumbLuma = snap.maxLuma;
+            capturedThumb = snap.dataUrl;
+          }
+        }
+      };
+
       const drawTick = () => {
         if (stopResolved) return;
         try {
-          ctx.drawImage(video, 0, 0, outW, outH);
-          frameCount++;
-          if (
-            frameCount === 4 ||
-            frameCount === 18 ||
-            (video.currentTime > 0.6 && video.currentTime < 1.8 && bestThumbLuma < 35)
-          ) {
-            const snap = captureCanvasThumb(canvas);
-            if (snap.dataUrl && snap.maxLuma > bestThumbLuma) {
-              bestThumbLuma = snap.maxLuma;
-              capturedThumb = snap.dataUrl;
-            }
-          }
+          drawAndSample();
         } catch {
           // Ignore transient draw frame error
         }
@@ -343,15 +568,12 @@ export async function compressVideoIfNeeded(
         { once: true }
       );
 
-      try {
-        video.currentTime = 0;
-      } catch {
-        // Start from wherever decoded
-      }
-
-      // Draw initial frame before starting recorder so frame 0 isn't blank
+      // Paint initial frame and verify before starting recorder
       try {
         ctx.drawImage(video, 0, 0, outW, outH);
+        if (!sampleCanvasLuma(ctx, outW, outH).isBlack) {
+          nonBlackFrameCount++;
+        }
       } catch {
         // Ignore initial draw error
       }
@@ -359,11 +581,10 @@ export async function compressVideoIfNeeded(
       recorder!.start(300);
       onProgress?.(2);
 
-      // Keep frames flowing even when a mobile tab drops rAF rate slightly
       drawInterval = window.setInterval(() => {
         if (!stopResolved && !video.paused && !video.ended) {
           try {
-            ctx.drawImage(video, 0, 0, outW, outH);
+            drawAndSample();
           } catch {
             // Ignore draw error
           }
@@ -391,18 +612,22 @@ export async function compressVideoIfNeeded(
 
     if (
       recordedBlob &&
-      recordedBlob.size > 16_000 &&
+      nonBlackFrameCount >= 3 &&
+      recordedBlob.size > 24_000 &&
       recordedBlob.size < originalBytes * 0.9
     ) {
-      onProgress?.(100);
-      return {
-        blob: recordedBlob,
-        compressed: true,
-        originalBytes,
-        finalBytes: recordedBlob.size,
-        thumbnailDataUrl: capturedThumb,
-        durationSeconds: videoDuration > 0 ? Math.max(1, Math.round(videoDuration)) : undefined,
-      };
+      const outputIsRealVideo = await verifyVideoBlobNotBlack(recordedBlob);
+      if (outputIsRealVideo) {
+        onProgress?.(100);
+        return {
+          blob: recordedBlob,
+          compressed: true,
+          originalBytes,
+          finalBytes: recordedBlob.size,
+          thumbnailDataUrl: capturedThumb,
+          durationSeconds: videoDuration > 0 ? Math.max(1, Math.round(videoDuration)) : undefined,
+        };
+      }
     }
 
     return {

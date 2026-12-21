@@ -8,6 +8,7 @@ import { MonitorMiniIcon } from './MetaIcons';
 interface EditAdCreativeScreenProps {
   campaign: Campaign;
   onBack: () => void;
+  onPreviewAd?: () => void;
   onPublish: (patch: {
     headline: string;
     primaryText: string;
@@ -21,6 +22,7 @@ interface EditAdCreativeScreenProps {
 const CTA_OPTIONS = [
   'Shop now',
   'Book now',
+  'Listen now',
   'Learn more',
   'Sign up',
   'Subscribe',
@@ -32,6 +34,7 @@ const CTA_OPTIONS = [
 export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
   campaign,
   onBack,
+  onPreviewAd,
   onPublish,
 }) => {
   const { creative } = campaign;
@@ -57,6 +60,9 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
   const [addingWebsite, setAddingWebsite] = useState(false);
   const [newWebsiteInput, setNewWebsiteInput] = useState('');
   const [ctaLabel, setCtaLabel] = useState<string>(creative.ctaLabel || 'Learn more');
+  const [showAllCtas, setShowAllCtas] = useState<boolean>(
+    () => !CTA_OPTIONS.slice(0, 4).includes(creative.ctaLabel || 'Learn more')
+  );
   const [aiInfoOpen, setAiInfoOpen] = useState(false);
 
   // Brief Meta-style loading spinner matching transition before Edit ad creative appears
@@ -303,8 +309,8 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
             CALL TO ACTION
           </span>
         </div>
-        <div className="bg-white divide-y divide-[#eef0f3] mb-4">
-          {CTA_OPTIONS.map((option) => {
+        <div className="bg-white divide-y divide-[#eef0f3]">
+          {(showAllCtas ? CTA_OPTIONS : CTA_OPTIONS.slice(0, 4)).map((option) => {
             const isSelected = ctaLabel === option;
             return (
               <button
@@ -324,7 +330,30 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
               </button>
             );
           })}
+          {!showAllCtas && (
+            <button
+              type="button"
+              onClick={() => setShowAllCtas(true)}
+              aria-label="Show more call to action options"
+              className="w-full py-2.5 flex items-center justify-center text-[#4b4f56] text-[20px] leading-none tracking-[0.2em] hover:bg-black/[0.02]"
+            >
+              •••
+            </button>
+          )}
         </div>
+
+        {/* Preview ad link button matching reference video */}
+        {onPreviewAd && (
+          <div className="bg-white mt-3 border-y border-[#e4e6eb] mb-4">
+            <button
+              type="button"
+              onClick={onPreviewAd}
+              className="w-full py-3.5 px-4 text-left text-[15px] font-medium text-[#1868db] hover:bg-black/[0.02]"
+            >
+              Preview ad
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Sticky Bottom Publish Button */}

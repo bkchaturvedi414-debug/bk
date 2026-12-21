@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import type { AdAccount, BillingTransaction, DataSourceState } from '../types/ads';
-import { formatCompactNumber, formatMoney } from '../utils/format';
+import { formatMoney } from '../utils/format';
+import { formatReceiptDateTime, type ReceiptPdfData } from '../utils/receiptPdf';
 import { BottomSheet } from './BottomSheet';
+import { ReceiptPdfViewer } from './ReceiptPdfViewer';
 
 interface TransactionDetailScreenProps {
   account: AdAccount;
@@ -14,59 +16,26 @@ interface TransactionDetailScreenProps {
 export const TransactionDetailScreen: React.FC<TransactionDetailScreenProps> = ({
   account,
   transaction,
-  dataSource,
   onBack,
 }) => {
   const [supportOpen, setSupportOpen] = useState(false);
-  const [downloadToast, setDownloadToast] = useState<string | null>(null);
+  const [pdfPreviewData, setPdfPreviewData] = useState<ReceiptPdfData | null>(null);
 
-  const handleDownloadStatement = () => {
-    const modeLabel =
-      dataSource.mode === 'live_meta_api' && !transaction.isLocalTestEntry
-        ? 'Connected Meta Marketing API Record'
-        : 'Editable Test Workspace Record (Not an Official Tax Invoice)';
-
-    const lines = [
-      'ADS MANAGER - BILLING STATEMENT',
-      `Record Source: ${modeLabel}`,
-      '----------------------------------------',
-      `Ad Account: ${account.name} (${transaction.accountId})`,
-      `Transaction ID: ${transaction.transactionId}`,
-      `Date: ${transaction.displayDateFull}`,
-      `Status: ${transaction.status}`,
-      `Billing Reason: ${transaction.billingReason}`,
-      `Payment Method: ${transaction.paymentMethod}`,
-      `Product Type: ${transaction.productType}`,
-      `Subtotal: ${formatMoney(transaction.subtotal, account.currency)}`,
-      `Tax: ${formatMoney(transaction.tax, account.currency)}`,
-      `Total Amount: ${formatMoney(transaction.amount, account.currency)}`,
-      `Billing Address: ${transaction.billingAddress}`,
-    ];
-
-    if (transaction.campaigns && transaction.campaigns.length > 0) {
-      lines.push('----------------------------------------');
-      lines.push(`Campaigns (${transaction.campaignDateRange || ''}):`);
-      for (const c of transaction.campaigns) {
-        lines.push(
-          `  - ${c.campaignName}: ${formatMoney(c.amount, account.currency)} (${formatCompactNumber(
-            c.impressions
-          )} Impressions)`
-        );
-      }
-    }
-
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `statement-${transaction.accountId}-${transaction.dateISO}-${transaction.status.toLowerCase()}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-
-    setDownloadToast('Statement downloaded');
-    setTimeout(() => setDownloadToast(null), 2200);
+  const handleOpenReceiptPdf = () => {
+    const receiptData: ReceiptPdfData = {
+      accountName: account.name,
+      accountId: transaction.accountId,
+      documentDate: formatReceiptDateTime(transaction.dateISO, transaction.displayDateFull),
+      paymentMethod: transaction.paymentMethod || 'Manual payment',
+      transactionId: transaction.transactionId,
+      productType: transaction.productType || 'Meta ads',
+      status: transaction.status,
+      amount: transaction.amount.toFixed(2),
+      currency: account.currency,
+      reason: transaction.billingReason || 'No reason available.',
+      filename: `Receipt_${transaction.accountId}_${transaction.dateISO}.pdf`,
+    };
+    setPdfPreviewData(receiptData);
   };
 
   return (
@@ -87,7 +56,7 @@ export const TransactionDetailScreen: React.FC<TransactionDetailScreenProps> = (
 
         <button
           type="button"
-          onClick={handleDownloadStatement}
+          onClick={handleOpenReceiptPdf}
           className="px-[0.5rem] py-[0.375rem] text-[0.75rem] font-medium tracking-wider uppercase text-[#1c1e21] hover:bg-black/5 rounded-md"
         >
           DOWNLOAD
@@ -210,12 +179,6 @@ export const TransactionDetailScreen: React.FC<TransactionDetailScreenProps> = (
         </div>
       </div>
 
-      {downloadToast && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold shadow-lg z-30">
-          {downloadToast}
-        </div>
-      )}
-
       {/* Payment Support Sheet */}
       <BottomSheet
         open={supportOpen}
@@ -242,14 +205,21 @@ export const TransactionDetailScreen: React.FC<TransactionDetailScreenProps> = (
             type="button"
             onClick={() => {
               setSupportOpen(false);
-              handleDownloadStatement();
+              handleOpenReceiptPdf();
             }}
             className="w-full h-10 rounded-lg bg-[#1877f2] text-white font-semibold text-[14px]"
           >
-            Download statement copy
+            Open PDF receipt
           </button>
         </div>
       </BottomSheet>
+
+      {pdfPreviewData && (
+        <ReceiptPdfViewer
+          initialData={pdfPreviewData}
+          onClose={() => setPdfPreviewData(null)}
+        />
+      )}
     </div>
   );
 };
