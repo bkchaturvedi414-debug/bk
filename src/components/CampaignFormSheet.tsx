@@ -938,16 +938,8 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                       });
                     }
                   }}
-                  onTimeUpdate={(e) => {
-                    if (customThumbnailDataUrl) return;
-                    const v = e.currentTarget;
-                    if (v.currentTime > 0.1 && v.videoWidth > 0 && v.videoHeight > 0) {
-                      void captureFrameFromVideoElement(v, mediaRefId).then((res) => {
-                        if (res?.dataUrl && !res.isBlack) {
-                          setCustomThumbnailDataUrl(res.dataUrl);
-                        }
-                      });
-                    }
+                  onTimeUpdate={() => {
+                    // Frame capture runs on loadedData/canPlay/seeked to keep playback smooth
                   }}
                   onSeeked={(e) => {
                     if (customThumbnailDataUrl) return;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Globe,
@@ -53,7 +53,7 @@ interface AdPreviewScreenProps {
   onEnsureMediaLoaded?: (campaign: Campaign) => Promise<boolean>;
 }
 
-export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
+const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   campaign,
   cloudUserUid = null,
   cloudAuthReady = true,
@@ -63,13 +63,18 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
 }) => {
   const { creative } = campaign;
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const feedProgressRef = useRef<HTMLDivElement | null>(null);
+  const storyProgressRef = useRef<HTMLDivElement | null>(null);
+  const feedTimeRef = useRef<HTMLSpanElement | null>(null);
+  const elapsedSecRef = useRef(0);
+  const totalSecRef = useRef(creative.durationSeconds || 14);
+  const lastRenderedSecRef = useRef(-1);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [activePlacement, setActivePlacement] = useState<'feed' | 'stories' | 'native'>('feed');
   const [selectedFormat, setSelectedFormat] = useState<FacebookFormatLabel>('Mobile feed');
   const [formatsModalOpen, setFormatsModalOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [totalSec, setTotalSec] = useState(creative.durationSeconds || 14);
   const [showPrimaryText, setShowPrimaryText] = useState(false);
   const [destinationSheetOpen, setDestinationSheetOpen] = useState(false);
@@ -168,17 +173,82 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     setFormatsModalOpen(false);
   };
 
+  const applyScrubberDom = useCallback((curSec: number, durSec: number) => {
+    const safeDur = durSec > 0 ? durSec : 1;
+    const pct = Math.min(100, Math.max(0, (curSec / safeDur) * 100));
+    if (feedProgressRef.current) {
+      feedProgressRef.current.style.width = `${pct}%`;
+    }
+    if (storyProgressRef.current) {
+      storyProgressRef.current.style.width = `${Math.max(15, pct)}%`;
+    }
+    const wholeSec = Math.floor(curSec);
+    if (wholeSec !== lastRenderedSecRef.current && feedTimeRef.current) {
+      lastRenderedSecRef.current = wholeSec;
+      feedTimeRef.current.textContent = `${formatDuration(wholeSec)} / ${formatDuration(
+        Math.max(1, Math.round(safeDur))
+      )}`;
+    }
+  }, []);
+
+  useEffect(() => {
+    totalSecRef.current = totalSec;
+    lastRenderedSecRef.current = -1;
+    applyScrubberDom(elapsedSecRef.current, totalSec);
+  }, [totalSec, applyScrubberDom]);
+
+  const handleVideoTimeUpdate = useCallback(
+    (cur: number, dur: number) => {
+      elapsedSecRef.current = cur;
+      if (dur && Number.isFinite(dur) && dur > 0) {
+        const rounded = Math.max(1, Math.round(dur));
+        if (rounded !== totalSecRef.current) {
+          totalSecRef.current = rounded;
+          setTotalSec(rounded);
+        }
+      }
+      applyScrubberDom(cur, totalSecRef.current);
+    },
+    [applyScrubberDom]
+  );
+
+  const handleVideoEnded = useCallback(() => {
+    setIsPlaying(false);
+    elapsedSecRef.current = 0;
+    lastRenderedSecRef.current = -1;
+    applyScrubberDom(0, totalSecRef.current);
+  }, [applyScrubberDom]);
+
+  // Smooth 60fps scrubber & elapsed clock without React re-renders while video plays
+  useEffect(() => {
+    if (!hasVideoElement || !isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const v = videoRef.current;
+      if (v) {
+        const dur =
+          Number.isFinite(v.duration) && v.duration > 0 ? v.duration : totalSecRef.current;
+        elapsedSecRef.current = v.currentTime;
+        applyScrubberDom(v.currentTime, dur);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [hasVideoElement, isPlaying, applyScrubberDom]);
+
   // Sync play/pause for non-video fallback only
   useEffect(() => {
     if (hasVideoElement || !isPlaying) return;
-    const interval = setInterval(() => {
-      setElapsedSec((prev) => {
-        if (prev + 1 >= totalSec) return 0;
-        return prev + 1;
-      });
+    const interval = window.setInterval(() => {
+      const next = elapsedSecRef.current + 1 >= totalSecRef.current ? 0 : elapsedSecRef.current + 1;
+      elapsedSecRef.current = next;
+      applyScrubberDom(next, totalSecRef.current);
     }, 1000);
-    return () => clearInterval(interval);
-  }, [hasVideoElement, isPlaying, totalSec]);
+    return () => window.clearInterval(interval);
+  }, [hasVideoElement, isPlaying, applyScrubberDom]);
 
   // Sync mute state to HTMLVideoElement
   useEffect(() => {
@@ -221,7 +291,9 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
   };
 
   const handleSeek = (val: number) => {
-    setElapsedSec(val);
+    elapsedSecRef.current = val;
+    lastRenderedSecRef.current = -1;
+    applyScrubberDom(val, totalSecRef.current);
     if (videoRef.current) {
       videoRef.current.currentTime = val;
     }
@@ -232,7 +304,8 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     setTimeout(() => setToastMsg(null), 2200);
   };
 
-  const progressPct = totalSec > 0 ? Math.min(100, (elapsedSec / totalSec) * 100) : 0;
+  const initialProgressPct =
+    totalSec > 0 ? Math.min(100, (elapsedSecRef.current / totalSec) * 100) : 0;
 
   const handleCopyDestination = async () => {
     try {
@@ -326,14 +399,8 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
-                onVideoTimeUpdate={(cur, dur) => {
-                  setElapsedSec(cur);
-                  if (dur && Number.isFinite(dur)) setTotalSec(Math.max(1, Math.round(dur)));
-                }}
-                onVideoEnded={() => {
-                  setIsPlaying(false);
-                  setElapsedSec(0);
-                }}
+                onVideoTimeUpdate={handleVideoTimeUpdate}
+                onVideoEnded={handleVideoEnded}
               />
 
               {(isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady)) && (
@@ -356,7 +423,7 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
               <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/65 to-transparent flex items-center justify-between text-white">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="w-7 h-7 rounded-full overflow-hidden border border-white/40 shrink-0">
-                    <AdCreativeVisual creative={creative} size="avatar" />
+                    <AdCreativeVisual creative={creative} size="avatar" disableAutoCapture={isPlaying} />
                   </div>
                   <div className="min-w-0">
                     <div className="text-[12px] font-bold leading-none truncate">{creative.pageName}</div>
@@ -404,7 +471,7 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
               <div className="px-3 py-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-8 h-8 rounded-full overflow-hidden border border-black/10 shrink-0">
-                    <AdCreativeVisual creative={creative} size="avatar" />
+                    <AdCreativeVisual creative={creative} size="avatar" disableAutoCapture={isPlaying} />
                   </div>
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-medium text-[#050505] truncate leading-tight">
@@ -456,16 +523,8 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                   isMuted={isMuted}
                   videoRef={videoRef}
                   onVideoPlayStateChange={setIsPlaying}
-                  onVideoTimeUpdate={(cur, dur) => {
-                    setElapsedSec(cur);
-                    if (dur && Number.isFinite(dur)) {
-                      setTotalSec(Math.max(1, Math.round(dur)));
-                    }
-                  }}
-                  onVideoEnded={() => {
-                    setIsPlaying(false);
-                    setElapsedSec(0);
-                  }}
+                  onVideoTimeUpdate={handleVideoTimeUpdate}
+                  onVideoEnded={handleVideoEnded}
                 />
 
                 {/* Center Play Overlay Button, Cloud Media Loading, or Retry when missing */}
@@ -525,8 +584,11 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                       )}
                     </button>
 
-                    <span className="text-[11.5px] font-medium tabular-nums shrink-0">
-                      {formatDuration(Math.floor(elapsedSec))} / {formatDuration(totalSec)}
+                    <span
+                      ref={feedTimeRef}
+                      className="text-[11.5px] font-medium tabular-nums shrink-0"
+                    >
+                      {formatDuration(Math.floor(elapsedSecRef.current))} / {formatDuration(totalSec)}
                     </span>
 
                     <div
@@ -539,8 +601,9 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                     >
                       <div className="w-full h-[3px] bg-white/40 rounded-full relative">
                         <div
+                          ref={feedProgressRef}
                           className="h-full bg-[#1877f2] rounded-full relative"
-                          style={{ width: `${progressPct}%` }}
+                          style={{ width: `${initialProgressPct}%` }}
                         >
                           <span className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#1877f2] shadow" />
                         </div>
@@ -648,14 +711,8 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
-                onVideoTimeUpdate={(cur, dur) => {
-                  setElapsedSec(cur);
-                  if (dur && Number.isFinite(dur)) setTotalSec(Math.max(1, Math.round(dur)));
-                }}
-                onVideoEnded={() => {
-                  setIsPlaying(false);
-                  setElapsedSec(0);
-                }}
+                onVideoTimeUpdate={handleVideoTimeUpdate}
+                onVideoEnded={handleVideoEnded}
               />
 
               {(isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady)) && (
@@ -692,14 +749,15 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
               <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 to-transparent">
                 <div className="h-0.5 bg-white/35 rounded-full overflow-hidden mb-2.5">
                   <div
-                    className="h-full bg-white transition-all duration-300"
-                    style={{ width: `${Math.max(15, progressPct)}%` }}
+                    ref={storyProgressRef}
+                    className="h-full bg-white"
+                    style={{ width: `${Math.max(15, initialProgressPct)}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-white">
                   <div className="flex items-center gap-2">
                     <div className="w-7 h-7 rounded-full overflow-hidden border border-white/40">
-                      <AdCreativeVisual creative={creative} size="avatar" />
+                      <AdCreativeVisual creative={creative} size="avatar" disableAutoCapture={isPlaying} />
                     </div>
                     <div>
                       <div className="text-[12px] font-bold leading-none">{creative.pageHandle}</div>
@@ -911,3 +969,5 @@ export const AdPreviewScreen: React.FC<AdPreviewScreenProps> = ({
     </div>
   );
 };
+
+export const AdPreviewScreen = React.memo(AdPreviewScreenInner);

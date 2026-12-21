@@ -17,17 +17,19 @@ interface AdCreativeVisualProps {
   size?: 'thumb' | 'avatar' | 'feed' | 'story';
   isPlaying?: boolean;
   isMuted?: boolean;
+  disableAutoCapture?: boolean;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onVideoTimeUpdate?: (currentSec: number, durationSec: number) => void;
   onVideoPlayStateChange?: (playing: boolean) => void;
   onVideoEnded?: () => void;
 }
 
-export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
+const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   creative,
   size = 'thumb',
   isPlaying = false,
   isMuted = false,
+  disableAutoCapture = false,
   videoRef,
   onVideoTimeUpdate,
   onVideoPlayStateChange,
@@ -161,7 +163,17 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     customSrc || (isVideo ? creative.defaultVideoUrl : undefined);
 
   useEffect(() => {
-    if (!isVideo || isStaticPortraitFallback || thumbSrc || !captureSource || !cacheKey) return;
+    if (
+      !isVideo ||
+      isStaticPortraitFallback ||
+      thumbSrc ||
+      !captureSource ||
+      !cacheKey ||
+      isPlaying ||
+      disableAutoCapture
+    ) {
+      return;
+    }
     let cancelled = false;
     let retryTimer = 0;
 
@@ -184,7 +196,7 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
       cancelled = true;
       if (retryTimer) window.clearTimeout(retryTimer);
     };
-  }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey]);
+  }, [isVideo, isStaticPortraitFallback, thumbSrc, captureSource, cacheKey, isPlaying, disableAutoCapture]);
 
   useEffect(() => {
     if (!isVideo || !customSrc || (size !== 'feed' && size !== 'story')) {
@@ -219,7 +231,14 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   const hasCustomCreative = Boolean(customSrc || thumbSrc || creative.mediaRefId);
 
   const tryCaptureFromVisibleVideo = (v: HTMLVideoElement) => {
-    if (thumbVideoCapturedRef.current || !cacheKey || thumbSrc || !v.videoWidth || !v.videoHeight) {
+    if (
+      thumbVideoCapturedRef.current ||
+      !cacheKey ||
+      thumbSrc ||
+      !v.paused ||
+      !v.videoWidth ||
+      !v.videoHeight
+    ) {
       return;
     }
     void captureFrameFromVideoElement(v, cacheKey).then((res) => {
@@ -234,14 +253,15 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     if (isVideo && (size === 'feed' || size === 'story')) {
       if (playableVideoSrc && !mediaLoadError) {
         return (
-          <div className="relative w-full h-full bg-[#18191a]">
+          <div className="relative w-full h-full bg-[#18191a] transform-gpu">
             <video
               key={playableVideoSrc}
               ref={assignVideoRef}
               src={playableVideoSrc}
               poster={thumbSrc}
               preload="auto"
-              className="w-full h-full object-cover"
+              disablePictureInPicture
+              className="w-full h-full object-cover transform-gpu will-change-transform"
               playsInline
               muted={isMuted}
               onLoadedMetadata={(e) => {
@@ -295,11 +315,9 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
                 onVideoPlayStateChange?.(false);
               }}
               onTimeUpdate={(e) => {
+                if (!onVideoTimeUpdate) return;
                 const v = e.currentTarget;
-                onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
-                if (!thumbSrc && v.currentTime > 0.15) {
-                  tryCaptureFromVisibleVideo(v);
-                }
+                onVideoTimeUpdate(v.currentTime, v.duration || creative.durationSeconds);
               }}
               onEnded={() => {
                 onVideoPlayStateChange?.(false);
@@ -386,16 +404,17 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
   ) {
     const videoSrc = creative.defaultVideoUrl || '/assets/asthetic_ad.mp4';
     return (
-      <div className="relative w-full h-full bg-[#18191a]">
+      <div className="relative w-full h-full bg-[#18191a] transform-gpu">
         <video
           key={videoSrc}
           ref={assignVideoRef}
           src={videoSrc}
           poster="/assets/asthetic_thumb.jpg"
-          className="w-full h-full object-cover object-top select-none"
+          disablePictureInPicture
+          className="w-full h-full object-cover object-top select-none transform-gpu will-change-transform"
           playsInline
           muted={isMuted}
-          preload="metadata"
+          preload="auto"
           onPlay={() => {
             setHasPlayedOnce(true);
             onVideoPlayStateChange?.(true);
@@ -510,3 +529,5 @@ export const AdCreativeVisual: React.FC<AdCreativeVisualProps> = ({
     </div>
   );
 };
+
+export const AdCreativeVisual = React.memo(AdCreativeVisualInner);
