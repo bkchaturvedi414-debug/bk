@@ -13,8 +13,8 @@ export interface VideoCompressionResult {
   durationSeconds?: number;
 }
 
-const COMPRESS_TRIGGER_BYTES = 1.8 * 1024 * 1024;
-const TARGET_OUTPUT_BYTES = 1.65 * 1024 * 1024;
+const COMPRESS_TRIGGER_BYTES = 21.5 * 1024 * 1024;
+const TARGET_OUTPUT_BYTES = 18 * 1024 * 1024;
 
 function pickSupportedRecorderMime(): string | null {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
@@ -506,7 +506,8 @@ export async function compressVideoIfNeeded(
       const drawAndSample = () => {
         ctx.drawImage(video, 0, 0, outW, outH);
         frameCount++;
-        if (frameCount <= 24 || frameCount % 12 === 0) {
+        // Sample infrequently to avoid GPU->CPU readback stalls that desync audio ahead of video
+        if (frameCount <= 3 || frameCount % 30 === 0) {
           const check = sampleCanvasLuma(ctx, outW, outH);
           if (!check.isBlack) {
             nonBlackFrameCount++;
@@ -514,7 +515,6 @@ export async function compressVideoIfNeeded(
         }
         if (
           frameCount === 4 ||
-          frameCount === 18 ||
           (video.currentTime > 0.6 && video.currentTime < 1.8 && bestThumbLuma < 35)
         ) {
           const snap = captureCanvasThumb(canvas);

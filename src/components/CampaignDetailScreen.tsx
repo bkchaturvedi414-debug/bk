@@ -290,7 +290,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
         let preCapturedThumb: string | undefined;
         let preCapturedDur: number | undefined;
 
-        if (isVideoFile && workingBlob.size > 1.8 * 1024 * 1024) {
+        if (isVideoFile && workingBlob.size > 21.5 * 1024 * 1024) {
           setMediaUploadNotice(`Video compress ho raha hai (${sizeMb} MB → chhota size)...`);
           const comp = await compressVideoIfNeeded(workingBlob, nextRefId, (pct) => {
             if (pickSeq === mediaPickSeqRef.current) {
@@ -470,7 +470,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
             }`}
           >
             <span
-              className={`w-[24px] h-[24px] rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.18)] block transition-all duration-200 ${
+              className={`w-[24px] h-[24px] rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.18)] block transition-transform duration-200 ${
                 isActive ? 'translate-x-[18px] bg-[#1868db]' : 'translate-x-0 bg-[#8a8d91]'
               }`}
             />
@@ -1522,8 +1522,8 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
               <>
                 <div className="w-full h-1.5 rounded-full bg-[#dce4f0] overflow-hidden">
                   <div
-                    className="h-full bg-[#1877f2] transition-all duration-200"
-                    style={{ width: `${Math.max(4, mediaUploadPct)}%` }}
+                    className="w-full h-full bg-[#1877f2] origin-left transition-transform duration-200"
+                    style={{ transform: `scaleX(${Math.max(0.04, mediaUploadPct / 100)})` }}
                   />
                 </div>
                 <button

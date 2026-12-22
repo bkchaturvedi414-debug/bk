@@ -402,7 +402,7 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
         mediaFreshlyPickedRef.current = true;
 
         // Auto-shrink larger videos so they upload fast, stay saved forever, and never crash Firefox Android
-        if (isVideoFile && workingBlob.size > 1.8 * 1024 * 1024) {
+        if (isVideoFile && workingBlob.size > 21.5 * 1024 * 1024) {
           setMediaNotice(`Video compress ho raha hai (${sizeMb} MB → chhota size)...`);
           const comp = await compressVideoIfNeeded(workingBlob, nextMediaRefId, (pct) => {
             if (pickSeq === filePickSeqRef.current) {
@@ -1351,8 +1351,8 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
             <>
               <div className="w-full h-1.5 rounded-full bg-[#dce4f0] overflow-hidden">
                 <div
-                  className="h-full bg-[#1877f2] transition-all duration-200"
-                  style={{ width: `${Math.max(4, uploadPct)}%` }}
+                  className="w-full h-full bg-[#1877f2] origin-left transition-transform duration-200"
+                  style={{ transform: `scaleX(${Math.max(0.04, uploadPct / 100)})` }}
                 />
               </div>
               <button

@@ -370,7 +370,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             type="button"
             onClick={onOpenCreateCampaign}
             aria-label="Create campaign"
-            className="w-[2.5625rem] h-[2.5625rem] rounded-full bg-[#005a45] hover:bg-[#004c3a] active:scale-95 text-white flex items-center justify-center shadow-[0_1.5px_3px_rgba(0,0,0,0.20)] transition-all"
+            className="w-[2.5625rem] h-[2.5625rem] rounded-full bg-[#005a45] hover:bg-[#004c3a] active:scale-95 text-white flex items-center justify-center shadow-[0_1.5px_3px_rgba(0,0,0,0.20)] transition-transform"
           >
             <Plus className="w-[1.1875rem] h-[1.1875rem] stroke-[2.2]" />
           </button>

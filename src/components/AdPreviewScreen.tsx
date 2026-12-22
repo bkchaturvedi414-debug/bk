@@ -64,11 +64,13 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   const { creative } = campaign;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const feedProgressRef = useRef<HTMLDivElement | null>(null);
+  const feedThumbRef = useRef<HTMLDivElement | null>(null);
   const storyProgressRef = useRef<HTMLDivElement | null>(null);
   const storyTopProgressRef = useRef<HTMLDivElement | null>(null);
   const feedTimeRef = useRef<HTMLSpanElement | null>(null);
   const storyTimeRef = useRef<HTMLSpanElement | null>(null);
   const pendingPlayRef = useRef(false);
+  const bufferingTimerRef = useRef<number>(0);
   const elapsedSecRef = useRef(0);
   const totalSecRef = useRef(creative.durationSeconds || 14);
   const lastRenderedSecRef = useRef(-1);
@@ -157,12 +159,27 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
+  const setBufferingDebounced = useCallback((nextBuffering: boolean) => {
+    if (bufferingTimerRef.current) {
+      window.clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = 0;
+    }
+    if (!nextBuffering) {
+      setIsBuffering(false);
+      return;
+    }
+    bufferingTimerRef.current = window.setTimeout(() => {
+      bufferingTimerRef.current = 0;
+      setIsBuffering(true);
+    }, 350);
+  }, []);
+
   // Reset video playback UI cleanly when switching campaign/media
   useEffect(() => {
     setVideoError(null);
-    setIsBuffering(false);
+    setBufferingDebounced(false);
     pendingPlayRef.current = false;
-  }, [campaign.id, creative.mediaRefId, creative.customMediaDataUrl]);
+  }, [campaign.id, creative.mediaRefId, creative.customMediaDataUrl, setBufferingDebounced]);
 
   // Pause video cleanly when switching placement, format, or leaving Ad Preview
   useEffect(() => {
@@ -176,7 +193,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     pendingPlayRef.current = false;
     videoRef.current?.pause();
     setIsPlaying(false);
-    setIsBuffering(false);
+    setBufferingDebounced(false);
     setVideoError(null);
     setActivePlacement(next);
   };
@@ -185,24 +202,36 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     pendingPlayRef.current = false;
     videoRef.current?.pause();
     setIsPlaying(false);
-    setIsBuffering(false);
+    setBufferingDebounced(false);
     setVideoError(null);
     setSelectedFormat(format);
     setActivePlacement('feed');
     setFormatsModalOpen(false);
   };
 
+  useEffect(() => {
+    return () => {
+      if (bufferingTimerRef.current) {
+        window.clearTimeout(bufferingTimerRef.current);
+      }
+    };
+  }, []);
+
   const applyScrubberDom = useCallback((curSec: number, durSec: number) => {
     const safeDur = durSec > 0 ? durSec : 1;
-    const pct = Math.min(100, Math.max(0, (curSec / safeDur) * 100));
+    const ratio = Math.min(1, Math.max(0, curSec / safeDur));
+    const scaleStr = `scaleX(${ratio})`;
     if (feedProgressRef.current) {
-      feedProgressRef.current.style.width = `${pct}%`;
+      feedProgressRef.current.style.transform = scaleStr;
+    }
+    if (feedThumbRef.current) {
+      feedThumbRef.current.style.transform = `translate3d(${ratio * 100}%, 0, 0)`;
     }
     if (storyProgressRef.current) {
-      storyProgressRef.current.style.width = `${pct}%`;
+      storyProgressRef.current.style.transform = scaleStr;
     }
     if (storyTopProgressRef.current) {
-      storyTopProgressRef.current.style.width = `${pct}%`;
+      storyTopProgressRef.current.style.transform = scaleStr;
     }
     const wholeSec = Math.floor(curSec);
     if (wholeSec !== lastRenderedSecRef.current) {
@@ -243,18 +272,21 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   const handleVideoEnded = useCallback(() => {
     pendingPlayRef.current = false;
     setIsPlaying(false);
-    setIsBuffering(false);
+    setBufferingDebounced(false);
     elapsedSecRef.current = 0;
     lastRenderedSecRef.current = -1;
     applyScrubberDom(0, totalSecRef.current);
-  }, [applyScrubberDom]);
+  }, [applyScrubberDom, setBufferingDebounced]);
 
-  const handleVideoError = useCallback((message: string) => {
-    pendingPlayRef.current = false;
-    setIsBuffering(false);
-    setIsPlaying(false);
-    setVideoError(message);
-  }, []);
+  const handleVideoError = useCallback(
+    (message: string) => {
+      pendingPlayRef.current = false;
+      setBufferingDebounced(false);
+      setIsPlaying(false);
+      setVideoError(message);
+    },
+    [setBufferingDebounced]
+  );
 
   const startPlayback = useCallback(
     (v: HTMLVideoElement) => {
@@ -272,7 +304,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
         playPromise
           .then(() => {
             pendingPlayRef.current = false;
-            setIsBuffering(false);
+            setBufferingDebounced(false);
             setIsPlaying(true);
           })
           .catch((err: unknown) => {
@@ -284,47 +316,51 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
             v.play()
               .then(() => {
                 pendingPlayRef.current = false;
-                setIsBuffering(false);
+                setBufferingDebounced(false);
                 setIsPlaying(true);
               })
               .catch(() => {
                 pendingPlayRef.current = false;
-                setIsBuffering(false);
+                setBufferingDebounced(false);
                 setIsPlaying(false);
                 setVideoError('Video play nahi ho paya.');
               });
           });
       } else {
         pendingPlayRef.current = false;
-        setIsBuffering(false);
+        setBufferingDebounced(false);
         setIsPlaying(true);
       }
     },
-    [isMuted]
+    [isMuted, setBufferingDebounced]
   );
 
   const handleVideoReady = useCallback(
     (v: HTMLVideoElement) => {
       setVideoError(null);
-      setIsBuffering(false);
+      setBufferingDebounced(false);
       if (pendingPlayRef.current) {
         startPlayback(v);
       }
     },
-    [startPlayback]
+    [startPlayback, setBufferingDebounced]
   );
 
-  // Smooth 60fps scrubber & elapsed clock without React re-renders while video plays
+  // GPU-composited scrubber clock throttled to ~30fps so screen recording stays silky smooth
   useEffect(() => {
     if (!hasVideoElement || !isPlaying) return;
     let rafId = 0;
-    const tick = () => {
-      const v = videoRef.current;
-      if (v) {
-        const dur =
-          Number.isFinite(v.duration) && v.duration > 0 ? v.duration : totalSecRef.current;
-        elapsedSecRef.current = v.currentTime;
-        applyScrubberDom(v.currentTime, dur);
+    let lastTick = 0;
+    const tick = (now: number) => {
+      if (now - lastTick >= 33) {
+        lastTick = now;
+        const v = videoRef.current;
+        if (v) {
+          const dur =
+            Number.isFinite(v.duration) && v.duration > 0 ? v.duration : totalSecRef.current;
+          elapsedSecRef.current = v.currentTime;
+          applyScrubberDom(v.currentTime, dur);
+        }
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -360,11 +396,11 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     const v = videoRef.current;
     if (v && !isMissingCustomMedia) {
       pendingPlayRef.current = true;
-      setIsBuffering(true);
+      setBufferingDebounced(true);
       try {
         v.load();
       } catch {
-        setIsBuffering(false);
+        setBufferingDebounced(false);
       }
     }
   };
@@ -378,7 +414,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     if (!v) {
       if (hasVideoElement) {
         pendingPlayRef.current = true;
-        setIsBuffering(true);
+        setBufferingDebounced(true);
       } else {
         setIsPlaying((prev) => !prev);
       }
@@ -388,12 +424,12 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
       if (v.error || (v.readyState === 0 && v.networkState === 3)) {
         pendingPlayRef.current = true;
         setVideoError(null);
-        setIsBuffering(true);
+        setBufferingDebounced(true);
         try {
           v.load();
         } catch {
           pendingPlayRef.current = false;
-          setIsBuffering(false);
+          setBufferingDebounced(false);
           setVideoError('Video reload nahi ho paya.');
         }
         return;
@@ -402,7 +438,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     } else {
       pendingPlayRef.current = false;
       v.pause();
-      setIsBuffering(false);
+      setBufferingDebounced(false);
       setIsPlaying(false);
     }
   };
@@ -516,7 +552,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
-                onVideoBufferingChange={setIsBuffering}
+                onVideoBufferingChange={setBufferingDebounced}
                 onVideoReady={handleVideoReady}
                 onVideoError={handleVideoError}
                 onVideoTimeUpdate={handleVideoTimeUpdate}
@@ -625,11 +661,11 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                         handleSeek(ratio * totalSec);
                       }}
                     >
-                      <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                      <div className="w-full h-[3px] bg-white/40 rounded-full relative overflow-hidden">
                         <div
                           ref={storyProgressRef}
-                          className="h-full bg-[#1877f2] rounded-full relative"
-                          style={{ width: `${initialProgressPct}%` }}
+                          className="absolute inset-0 bg-[#1877f2] rounded-full origin-left"
+                          style={{ transform: `scaleX(${initialProgressPct / 100})` }}
                         />
                       </div>
                     </div>
@@ -706,7 +742,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                   isMuted={isMuted}
                   videoRef={videoRef}
                   onVideoPlayStateChange={setIsPlaying}
-                  onVideoBufferingChange={setIsBuffering}
+                  onVideoBufferingChange={setBufferingDebounced}
                   onVideoReady={handleVideoReady}
                   onVideoError={handleVideoError}
                   onVideoTimeUpdate={handleVideoTimeUpdate}
@@ -807,12 +843,19 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                       }}
                     >
                       <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                        <div className="absolute inset-0 rounded-full overflow-hidden">
+                          <div
+                            ref={feedProgressRef}
+                            className="w-full h-full bg-[#1877f2] origin-left"
+                            style={{ transform: `scaleX(${initialProgressPct / 100})` }}
+                          />
+                        </div>
                         <div
-                          ref={feedProgressRef}
-                          className="h-full bg-[#1877f2] rounded-full relative"
-                          style={{ width: `${initialProgressPct}%` }}
+                          ref={feedThumbRef}
+                          className="absolute inset-0 pointer-events-none"
+                          style={{ transform: `translate3d(${initialProgressPct}%, 0, 0)` }}
                         >
-                          <span className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#1877f2] shadow" />
+                          <span className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#1877f2] shadow" />
                         </div>
                       </div>
                     </div>
@@ -918,7 +961,7 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
-                onVideoBufferingChange={setIsBuffering}
+                onVideoBufferingChange={setBufferingDebounced}
                 onVideoReady={handleVideoReady}
                 onVideoError={handleVideoError}
                 onVideoTimeUpdate={handleVideoTimeUpdate}
@@ -993,8 +1036,8 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 <div className="h-0.5 bg-white/35 rounded-full overflow-hidden mb-2.5">
                   <div
                     ref={storyTopProgressRef}
-                    className="h-full bg-white"
-                    style={{ width: `${initialProgressPct}%` }}
+                    className="w-full h-full bg-white origin-left"
+                    style={{ transform: `scaleX(${initialProgressPct / 100})` }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-white">
@@ -1068,11 +1111,11 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                         handleSeek(ratio * totalSec);
                       }}
                     >
-                      <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                      <div className="w-full h-[3px] bg-white/40 rounded-full relative overflow-hidden">
                         <div
                           ref={storyProgressRef}
-                          className="h-full bg-[#1877f2] rounded-full relative"
-                          style={{ width: `${initialProgressPct}%` }}
+                          className="absolute inset-0 bg-[#1877f2] rounded-full origin-left"
+                          style={{ transform: `scaleX(${initialProgressPct / 100})` }}
                         />
                       </div>
                     </div>

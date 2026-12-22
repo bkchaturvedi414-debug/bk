@@ -200,7 +200,7 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
       let preCapturedThumb: string | undefined;
       let preCapturedDur: number | undefined;
 
-      if (isVideoFile && workingBlob.size > 1.8 * 1024 * 1024) {
+      if (isVideoFile && workingBlob.size > 21.5 * 1024 * 1024) {
         setMediaUploadNotice(`Video optimize ho raha hai (${sizeMb} MB)...`);
         const comp = await compressVideoIfNeeded(workingBlob, nextRefId, (pct) => {
           if (pickSeq === mediaPickSeqRef.current) {

@@ -40,7 +40,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end sm:items-end justify-center bg-black/50 backdrop-blur-[1px] ${
+      className={`fixed inset-0 z-50 flex items-end sm:items-end justify-center bg-black/50 ${
         open
           ? 'animate-[fadeIn_220ms_ease-out]'
           : 'pointer-events-none animate-[fadeOut_220ms_ease-in_forwards]'

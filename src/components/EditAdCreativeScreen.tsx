@@ -361,7 +361,7 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
         <button
           type="button"
           onClick={handlePublish}
-          className="w-full h-[42px] rounded-[6px] bg-[#1868db] hover:bg-[#155bc2] active:scale-[0.99] text-white text-[15px] font-medium transition-all"
+          className="w-full h-[42px] rounded-[6px] bg-[#1868db] hover:bg-[#155bc2] active:scale-[0.99] text-white text-[15px] font-medium transition-transform"
         >
           Publish
         </button>

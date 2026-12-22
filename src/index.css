@@ -24,7 +24,6 @@
     overscroll-behavior-y: contain;
     background-color: #e9edf5;
     color: #111214;
-    scroll-behavior: smooth;
   }
 
   button, input, select, textarea {
@@ -41,7 +40,6 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-  scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -51,33 +49,33 @@
 
 @keyframes slideUp {
   from {
-    transform: translateY(36px);
+    transform: translate3d(0, 36px, 0);
     opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
     opacity: 1;
   }
 }
 
 @keyframes slideInRight {
   from {
-    transform: translateX(32px);
-    opacity: 0.72;
+    transform: translate3d(28px, 0, 0);
+    opacity: 0.78;
   }
   to {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
     opacity: 1;
   }
 }
 
 @keyframes slideDown {
   from {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
     opacity: 1;
   }
   to {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
     opacity: 0.96;
   }
 }
