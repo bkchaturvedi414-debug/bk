@@ -6,6 +6,7 @@ import { BottomSheet } from './BottomSheet';
 
 interface BillingScreenProps {
   account: AdAccount;
+  autoSettleLabel?: string | null;
   onBack: () => void;
   onOpenPaymentActivity: () => void;
   onAddFunds: (accountId: string, amount: number, methodLabel: string) => void;
@@ -21,6 +22,7 @@ interface BillingScreenProps {
 
 export const BillingScreen: React.FC<BillingScreenProps> = ({
   account,
+  autoSettleLabel = null,
   onBack,
   onOpenPaymentActivity,
   onAddFunds,
@@ -184,6 +186,12 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
             </span>
             <ChevronRight className="w-[1.25rem] h-[1.25rem] text-[#9eb2bc]" />
           </button>
+
+          {autoSettleLabel && account.availableFunds > 0 && (
+            <p className="text-[0.75rem] text-[#9eb2bc] mb-[0.625rem] leading-snug">
+              {autoSettleLabel}
+            </p>
+          )}
 
           <button
             type="button"

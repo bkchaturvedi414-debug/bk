@@ -577,6 +577,7 @@ export default function App() {
       return (
         <BillingScreen
           account={targetAcc}
+          autoSettleLabel={store.getAccountAutoSettleLabel(targetAcc.id)}
           onBack={goBack}
           onOpenPaymentActivity={() =>
             navigateTo({ name: 'payment_activity', accountId: targetAcc.id })
