@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import type { AdCreative } from '../types/ads';
 import {
@@ -64,12 +64,17 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   const thumbVideoCapturedRef = useRef(false);
   const internalVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const assignVideoRef = (node: HTMLVideoElement | null) => {
-    internalVideoRef.current = node;
-    if (videoRef) {
-      videoRef.current = node;
-    }
-  };
+  const assignVideoRef = useCallback(
+    (node: HTMLVideoElement | null) => {
+      if (node) {
+        internalVideoRef.current = node;
+        if (videoRef) {
+          videoRef.current = node;
+        }
+      }
+    },
+    [videoRef]
+  );
 
   useEffect(() => {
     setMediaLoadError(false);
@@ -87,6 +92,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
     }
   }, [cacheKey, customSrc, creative.customThumbnailDataUrl]);
 
+  // Tear down only when the component actually unmounts so we never wipe src off a live <video>
   useEffect(() => {
     return () => {
       const v = internalVideoRef.current;
@@ -99,8 +105,12 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
           // Ignore video teardown errors
         }
       }
+      internalVideoRef.current = null;
+      if (videoRef) {
+        videoRef.current = null;
+      }
     };
-  }, [size, customSrc, creative.mediaRefId, creative.defaultVideoUrl]);
+  }, [videoRef]);
 
   useEffect(() => {
     if (isPlaying) {
@@ -253,7 +263,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
     if (isVideo && (size === 'feed' || size === 'story')) {
       if (playableVideoSrc && !mediaLoadError) {
         return (
-          <div className="relative w-full h-full bg-[#18191a] transform-gpu">
+          <div className="relative w-full h-full bg-[#18191a]">
             <video
               key={playableVideoSrc}
               ref={assignVideoRef}
@@ -261,11 +271,14 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
               poster={thumbSrc}
               preload="auto"
               disablePictureInPicture
-              className="w-full h-full object-cover transform-gpu will-change-transform"
+              className="w-full h-full object-cover"
               playsInline
               muted={isMuted}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoHasFrame(true);
+                }
                 if (Number.isFinite(v.duration) && v.duration > 0) {
                   onVideoTimeUpdate?.(v.currentTime, v.duration);
                 }
@@ -276,6 +289,12 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                   setVideoHasFrame(true);
                 }
                 tryCaptureFromVisibleVideo(v);
+              }}
+              onCanPlay={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoHasFrame(true);
+                }
               }}
               onSeeked={(e) => {
                 tryCaptureFromVisibleVideo(e.currentTarget);
@@ -296,11 +315,15 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 onVideoPlayStateChange?.(false);
               }}
               onError={() => {
-                if (!mimeRetryAttemptedRef.current && customSrc) {
+                if (!mimeRetryAttemptedRef.current && (customSrc || playableVideoSrc)) {
                   mimeRetryAttemptedRef.current = true;
-                  const altMime =
-                    customSrc.includes('video/webm') ? 'video/mp4' : 'video/webm';
-                  void getPlayableBlobUrlWithMime(customSrc, altMime).then((altUrl) => {
+                  const sourceForRetry = customSrc?.startsWith('data:')
+                    ? customSrc
+                    : playableVideoSrc;
+                  const altMime = sourceForRetry.includes('video/webm')
+                    ? 'video/mp4'
+                    : 'video/webm';
+                  void getPlayableBlobUrlWithMime(sourceForRetry, altMime).then((altUrl) => {
                     if (altUrl && altUrl !== playableVideoSrc) {
                       setResolvedVideoUrl(altUrl);
                       setMediaLoadError(false);
@@ -315,16 +338,20 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 onVideoPlayStateChange?.(false);
               }}
               onTimeUpdate={(e) => {
-                if (!onVideoTimeUpdate) return;
                 const v = e.currentTarget;
-                onVideoTimeUpdate(v.currentTime, v.duration || creative.durationSeconds);
+                if (!videoHasFrame && v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoHasFrame(true);
+                }
+                if (onVideoTimeUpdate) {
+                  onVideoTimeUpdate(v.currentTime, v.duration || creative.durationSeconds);
+                }
               }}
               onEnded={() => {
                 onVideoPlayStateChange?.(false);
                 onVideoEnded?.();
               }}
             />
-            {!(hasPlayedOnce && videoHasFrame) && thumbSrc && !thumbLoadError && (
+            {!(hasPlayedOnce && (videoHasFrame || isPlaying)) && thumbSrc && !thumbLoadError && (
               <img
                 src={thumbSrc}
                 alt={creative.adName}
@@ -404,17 +431,21 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   ) {
     const videoSrc = creative.defaultVideoUrl || '/assets/asthetic_ad.mp4';
     return (
-      <div className="relative w-full h-full bg-[#18191a] transform-gpu">
+      <div className="relative w-full h-full bg-[#18191a]">
         <video
           key={videoSrc}
           ref={assignVideoRef}
           src={videoSrc}
           poster="/assets/asthetic_thumb.jpg"
           disablePictureInPicture
-          className="w-full h-full object-cover object-top select-none transform-gpu will-change-transform"
+          className="w-full h-full object-cover object-top select-none"
           playsInline
           muted={isMuted}
           preload="auto"
+          onPlaying={() => {
+            setHasPlayedOnce(true);
+            onVideoPlayStateChange?.(true);
+          }}
           onPlay={() => {
             setHasPlayedOnce(true);
             onVideoPlayStateChange?.(true);

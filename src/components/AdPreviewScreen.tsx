@@ -276,17 +276,43 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
       return;
     }
     if (v.paused || v.ended) {
-      v.muted = isMuted;
-      v.play().catch(() => {
-        // If unmuted playback is blocked, retry muted
-        v.muted = true;
-        setIsMuted(true);
-        v.play().catch(() => {
-          setIsPlaying(false);
-        });
-      });
+      try {
+        if (v.ended) {
+          v.currentTime = 0;
+        }
+        if (v.error || (v.readyState === 0 && v.networkState === 3)) {
+          v.load();
+        }
+        v.muted = isMuted;
+      } catch {
+        // Ignore seek/reload error before play
+      }
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setIsPlaying(true);
+          })
+          .catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : '';
+            if (name === 'AbortError') return;
+            // If unmuted playback is blocked, retry muted
+            v.muted = true;
+            setIsMuted(true);
+            v.play()
+              .then(() => {
+                setIsPlaying(true);
+              })
+              .catch(() => {
+                setIsPlaying(false);
+              });
+          });
+      } else {
+        setIsPlaying(true);
+      }
     } else {
       v.pause();
+      setIsPlaying(false);
     }
   };
 
