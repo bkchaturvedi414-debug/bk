@@ -672,9 +672,11 @@ export function useAdsStore() {
   }, [healCampaignThumbnails]);
 
   const applyHydratedMediaBlob = useCallback(
-    (refId: string, dataUrl: string) => {
+    (refId: string, dataUrl: string, options?: { skipIdbSave?: boolean; skipHeal?: boolean }) => {
       if (!refId || !dataUrl) return;
-      void saveMediaBlobToIDB(refId, dataUrl);
+      if (!options?.skipIdbSave && dataUrl.startsWith('data:')) {
+        void saveMediaBlobToIDB(refId, dataUrl);
+      }
       if (dataUrl.startsWith('data:video')) {
         void resolvePlayableMediaUrlAsync(dataUrl, true).catch(() => {});
       }
@@ -682,7 +684,10 @@ export function useAdsStore() {
       const nextCampaigns = latestWorkspaceRef.current.campaigns.map((c) => {
         const key = c.creative?.mediaRefId || c.id;
         if (key !== refId && c.id !== refId) return c;
-        if (c.creative?.customMediaDataUrl === dataUrl) return c;
+        const existingMedia = c.creative?.customMediaDataUrl;
+        if (existingMedia === dataUrl) return c;
+        // Keep an already-active local blob URL untouched so playback never resets mid-session
+        if (existingMedia?.startsWith('blob:') && dataUrl.startsWith('data:')) return c;
         changed = true;
         return {
           ...c,
@@ -701,8 +706,12 @@ export function useAdsStore() {
       latestWorkspaceRef.current = nextWs;
       setWorkspaceState(nextWs);
       saveWorkspaceToLocalStorageSafe(nextWs);
-      void saveWorkspaceToIndexedDB(nextWs);
-      void healCampaignThumbnails(nextWs);
+      if (!options?.skipIdbSave) {
+        void saveWorkspaceToIndexedDB(nextWs);
+      }
+      if (!options?.skipHeal) {
+        void healCampaignThumbnails(nextWs);
+      }
     },
     [healCampaignThumbnails]
   );
@@ -743,7 +752,7 @@ export function useAdsStore() {
           }
           if (localCached) {
             if (!isCancelled()) {
-              applyHydratedMediaBlob(refId, localCached);
+              applyHydratedMediaBlob(refId, localCached, { skipIdbSave: true });
               if (
                 localCached.startsWith('data:') &&
                 localCached.length <= MAX_CLOUD_MEDIA_DATAURL_CHARS
@@ -808,7 +817,10 @@ export function useAdsStore() {
           (candidateIds.includes(c.creative?.mediaRefId || '') || candidateIds.includes(c.id))
       );
       if (inMemory?.creative?.customMediaDataUrl) {
-        applyHydratedMediaBlob(primaryRefId || campaign.id, inMemory.creative.customMediaDataUrl);
+        applyHydratedMediaBlob(primaryRefId || campaign.id, inMemory.creative.customMediaDataUrl, {
+          skipIdbSave: true,
+          skipHeal: true,
+        });
         return true;
       }
 
@@ -816,7 +828,7 @@ export function useAdsStore() {
       for (const refId of candidateIds) {
         const localDataUrl = await getSingleMediaFromIDB(refId).catch(() => null);
         if (localDataUrl) {
-          applyHydratedMediaBlob(refId, localDataUrl);
+          applyHydratedMediaBlob(refId, localDataUrl, { skipIdbSave: true, skipHeal: true });
           if (
             activeUser &&
             activeUser.emailVerified &&
@@ -835,7 +847,7 @@ export function useAdsStore() {
           try {
             const cloudDataUrl = await cloudLoadMediaBlob(activeUser.uid, refId);
             if (cloudDataUrl) {
-              applyHydratedMediaBlob(refId, cloudDataUrl);
+              applyHydratedMediaBlob(refId, cloudDataUrl, { skipHeal: true });
               return true;
             }
           } catch {

@@ -4,6 +4,7 @@ import type { AdCreative } from '../types/ads';
 import {
   captureFrameFromVideoElement,
   ensureThumbnailForSource,
+  getCachedPlayableMediaUrl,
   getCachedThumbnail,
   getPlayableBlobUrlWithMime,
   getPlayableMediaUrl,
@@ -21,6 +22,9 @@ interface AdCreativeVisualProps {
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onVideoTimeUpdate?: (currentSec: number, durationSec: number) => void;
   onVideoPlayStateChange?: (playing: boolean) => void;
+  onVideoBufferingChange?: (buffering: boolean) => void;
+  onVideoReady?: (video: HTMLVideoElement) => void;
+  onVideoError?: (message: string) => void;
   onVideoEnded?: () => void;
 }
 
@@ -33,6 +37,9 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   videoRef,
   onVideoTimeUpdate,
   onVideoPlayStateChange,
+  onVideoBufferingChange,
+  onVideoReady,
+  onVideoError,
   onVideoEnded,
 }) => {
   const customSrc =
@@ -57,23 +64,33 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   const [mediaLoadError, setMediaLoadError] = useState(false);
   const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
   const [videoHasFrame, setVideoHasFrame] = useState(false);
-  const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | undefined>(() =>
-    isVideo && customSrc && !customSrc.startsWith('data:') ? customSrc : undefined
-  );
+  const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string | undefined>(() => {
+    if (!isVideo || !customSrc) return undefined;
+    return getCachedPlayableMediaUrl(customSrc, true);
+  });
   const mimeRetryAttemptedRef = useRef(false);
+  const dataUrlRetryAttemptedRef = useRef(false);
   const thumbVideoCapturedRef = useRef(false);
   const internalVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const assignVideoRef = useCallback(
     (node: HTMLVideoElement | null) => {
       if (node) {
+        try {
+          node.muted = isMuted;
+          node.playsInline = true;
+          node.setAttribute('playsinline', '');
+          node.setAttribute('webkit-playsinline', '');
+        } catch {
+          // Ignore attribute errors
+        }
         internalVideoRef.current = node;
         if (videoRef) {
           videoRef.current = node;
         }
       }
     },
-    [videoRef]
+    [videoRef, isMuted]
   );
 
   useEffect(() => {
@@ -82,6 +99,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
     setHasPlayedOnce(false);
     setVideoHasFrame(false);
     mimeRetryAttemptedRef.current = false;
+    dataUrlRetryAttemptedRef.current = false;
     thumbVideoCapturedRef.current = false;
     setSavedThumbBroken(isThumbKnownBroken(creative.customThumbnailDataUrl));
     if (cacheKey) {
@@ -92,7 +110,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
     }
   }, [cacheKey, customSrc, creative.customThumbnailDataUrl]);
 
-  // Tear down only when the component actually unmounts so we never wipe src off a live <video>
+  // Tear down only when the component actually unmounts, and never clobber a newly mounted placement's ref
   useEffect(() => {
     return () => {
       const v = internalVideoRef.current;
@@ -106,7 +124,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
         }
       }
       internalVideoRef.current = null;
-      if (videoRef) {
+      if (videoRef && videoRef.current === v) {
         videoRef.current = null;
       }
     };
@@ -213,8 +231,9 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
       setResolvedVideoUrl(undefined);
       return;
     }
-    if (!customSrc.startsWith('data:')) {
-      setResolvedVideoUrl(customSrc);
+    const cached = getCachedPlayableMediaUrl(customSrc, true);
+    if (cached) {
+      setResolvedVideoUrl(cached);
       return;
     }
     let cancelled = false;
@@ -231,11 +250,8 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
   const playableVideoSrc =
     isVideo && customSrc
       ? resolvedVideoUrl ||
-        (!customSrc.startsWith('data:')
-          ? customSrc
-          : customSrc.length < 3_000_000
-            ? getPlayableMediaUrl(customSrc, true)
-            : undefined)
+        getCachedPlayableMediaUrl(customSrc, true) ||
+        (customSrc.length < 3_000_000 ? getPlayableMediaUrl(customSrc, true) : undefined)
       : undefined;
 
   const hasCustomCreative = Boolean(customSrc || thumbSrc || creative.mediaRefId);
@@ -268,7 +284,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
               key={playableVideoSrc}
               ref={assignVideoRef}
               src={playableVideoSrc}
-              poster={thumbSrc}
+              poster={videoHasFrame ? undefined : thumbSrc}
               preload="auto"
               disablePictureInPicture
               className="w-full h-full object-cover"
@@ -288,6 +304,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 if (v.videoWidth > 0 && v.videoHeight > 0) {
                   setVideoHasFrame(true);
                 }
+                onVideoBufferingChange?.(false);
                 tryCaptureFromVisibleVideo(v);
               }}
               onCanPlay={(e) => {
@@ -295,8 +312,22 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 if (v.videoWidth > 0 && v.videoHeight > 0) {
                   setVideoHasFrame(true);
                 }
+                onVideoBufferingChange?.(false);
+                onVideoReady?.(v);
+              }}
+              onCanPlayThrough={() => {
+                onVideoBufferingChange?.(false);
+              }}
+              onWaiting={() => {
+                onVideoBufferingChange?.(true);
+              }}
+              onStalled={() => {
+                if (internalVideoRef.current && !internalVideoRef.current.paused) {
+                  onVideoBufferingChange?.(true);
+                }
               }}
               onSeeked={(e) => {
+                onVideoBufferingChange?.(false);
                 tryCaptureFromVisibleVideo(e.currentTarget);
               }}
               onPlaying={(e) => {
@@ -305,6 +336,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                   setVideoHasFrame(true);
                 }
                 setHasPlayedOnce(true);
+                onVideoBufferingChange?.(false);
                 onVideoPlayStateChange?.(true);
               }}
               onPlay={() => {
@@ -312,30 +344,49 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 onVideoPlayStateChange?.(true);
               }}
               onPause={() => {
+                onVideoBufferingChange?.(false);
                 onVideoPlayStateChange?.(false);
               }}
               onError={() => {
+                onVideoBufferingChange?.(false);
                 if (!mimeRetryAttemptedRef.current && (customSrc || playableVideoSrc)) {
                   mimeRetryAttemptedRef.current = true;
                   const sourceForRetry = customSrc?.startsWith('data:')
                     ? customSrc
                     : playableVideoSrc;
-                  const altMime = sourceForRetry.includes('video/webm')
-                    ? 'video/mp4'
-                    : 'video/webm';
-                  void getPlayableBlobUrlWithMime(sourceForRetry, altMime).then((altUrl) => {
+                  void getPlayableBlobUrlWithMime(sourceForRetry).then((altUrl) => {
                     if (altUrl && altUrl !== playableVideoSrc) {
                       setResolvedVideoUrl(altUrl);
+                      setMediaLoadError(false);
+                    } else if (
+                      !dataUrlRetryAttemptedRef.current &&
+                      customSrc?.startsWith('data:') &&
+                      customSrc !== playableVideoSrc
+                    ) {
+                      dataUrlRetryAttemptedRef.current = true;
+                      setResolvedVideoUrl(customSrc);
                       setMediaLoadError(false);
                     } else {
                       setMediaLoadError(true);
                       onVideoPlayStateChange?.(false);
+                      onVideoError?.('Video decode nahi ho paya.');
                     }
                   });
                   return;
                 }
+                if (
+                  !dataUrlRetryAttemptedRef.current &&
+                  customSrc?.startsWith('data:') &&
+                  customSrc !== playableVideoSrc
+                ) {
+                  dataUrlRetryAttemptedRef.current = true;
+                  setResolvedVideoUrl(customSrc);
+                  setMediaLoadError(false);
+                  return;
+                }
                 setMediaLoadError(true);
                 onVideoPlayStateChange?.(false);
+                onVideoError?.('Video decode nahi ho paya.');
               }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
@@ -347,6 +398,7 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
                 }
               }}
               onEnded={() => {
+                onVideoBufferingChange?.(false);
                 onVideoPlayStateChange?.(false);
                 onVideoEnded?.();
               }}
@@ -436,31 +488,62 @@ const AdCreativeVisualInner: React.FC<AdCreativeVisualProps> = ({
           key={videoSrc}
           ref={assignVideoRef}
           src={videoSrc}
-          poster="/assets/asthetic_thumb.jpg"
+          poster={videoHasFrame ? undefined : '/assets/asthetic_thumb.jpg'}
           disablePictureInPicture
           className="w-full h-full object-cover object-top select-none"
           playsInline
           muted={isMuted}
           preload="auto"
+          onLoadedData={(e) => {
+            if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+              setVideoHasFrame(true);
+            }
+            onVideoBufferingChange?.(false);
+          }}
+          onCanPlay={(e) => {
+            if (e.currentTarget.videoWidth > 0 && e.currentTarget.videoHeight > 0) {
+              setVideoHasFrame(true);
+            }
+            onVideoBufferingChange?.(false);
+            onVideoReady?.(e.currentTarget);
+          }}
+          onCanPlayThrough={() => onVideoBufferingChange?.(false)}
+          onWaiting={() => onVideoBufferingChange?.(true)}
+          onStalled={() => {
+            if (internalVideoRef.current && !internalVideoRef.current.paused) {
+              onVideoBufferingChange?.(true);
+            }
+          }}
           onPlaying={() => {
             setHasPlayedOnce(true);
+            setVideoHasFrame(true);
+            onVideoBufferingChange?.(false);
             onVideoPlayStateChange?.(true);
           }}
           onPlay={() => {
             setHasPlayedOnce(true);
             onVideoPlayStateChange?.(true);
           }}
-          onPause={() => onVideoPlayStateChange?.(false)}
+          onPause={() => {
+            onVideoBufferingChange?.(false);
+            onVideoPlayStateChange?.(false);
+          }}
+          onError={() => {
+            onVideoBufferingChange?.(false);
+            onVideoPlayStateChange?.(false);
+            onVideoError?.('Video load nahi ho paya.');
+          }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
             onVideoTimeUpdate?.(v.currentTime, v.duration || creative.durationSeconds);
           }}
           onEnded={() => {
+            onVideoBufferingChange?.(false);
             onVideoPlayStateChange?.(false);
             onVideoEnded?.();
           }}
         />
-        {!hasPlayedOnce && (
+        {!(hasPlayedOnce && (videoHasFrame || isPlaying)) && (
           <img
             src="/assets/asthetic_thumb.jpg"
             alt={creative.adName}

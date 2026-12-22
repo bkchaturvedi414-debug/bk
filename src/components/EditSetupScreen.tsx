@@ -7,7 +7,10 @@ import {
   Folder,
   Globe,
   Pencil,
+  Play,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AdAccount, Campaign } from '../types/ads';
 import {
@@ -83,8 +86,22 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
   const [isUpdatingMedia, setIsUpdatingMedia] = useState(false);
   const [mediaUploadNotice, setMediaUploadNotice] = useState<string | null>(null);
   const [mediaUploadError, setMediaUploadError] = useState<string | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(false);
+  const [previewBuffering, setPreviewBuffering] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaPickSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!mediaModalOpen) {
+      previewVideoRef.current?.pause();
+      setPreviewPlaying(false);
+      setPreviewBuffering(false);
+      setPreviewError(null);
+    }
+  }, [mediaModalOpen]);
 
   useEffect(() => {
     setBudgetDraft(String(campaign.dailyBudget));
@@ -716,8 +733,77 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
         title={campaign.creative.mediaType === 'Image' ? 'Replace photo' : 'Replace video'}
       >
         <div className="px-5 py-2 space-y-3.5">
-          <div className="aspect-[16/9] w-full rounded-xl overflow-hidden bg-[#18191a] border border-[#e4e6eb]">
-            <AdCreativeVisual creative={campaign.creative} size="feed" />
+          <div
+            className="relative aspect-[16/9] w-full rounded-xl overflow-hidden bg-[#18191a] border border-[#e4e6eb] cursor-pointer"
+            onClick={() => {
+              if (campaign.creative.mediaType !== 'Video') return;
+              const v = previewVideoRef.current;
+              if (!v) return;
+              if (v.paused || v.ended) {
+                setPreviewError(null);
+                if (v.ended) v.currentTime = 0;
+                v.muted = previewMuted;
+                v.play()
+                  .then(() => setPreviewPlaying(true))
+                  .catch(() => {
+                    v.muted = true;
+                    setPreviewMuted(true);
+                    v.play()
+                      .then(() => setPreviewPlaying(true))
+                      .catch(() => {
+                        setPreviewPlaying(false);
+                        setPreviewError('Video play nahi ho paya.');
+                      });
+                  });
+              } else {
+                v.pause();
+                setPreviewPlaying(false);
+              }
+            }}
+          >
+            <AdCreativeVisual
+              creative={campaign.creative}
+              size="feed"
+              isPlaying={previewPlaying}
+              isMuted={previewMuted}
+              videoRef={previewVideoRef}
+              onVideoPlayStateChange={setPreviewPlaying}
+              onVideoBufferingChange={setPreviewBuffering}
+              onVideoError={(msg) => setPreviewError(msg)}
+              onVideoEnded={() => setPreviewPlaying(false)}
+            />
+            {campaign.creative.mediaType === 'Video' && previewBuffering && !previewError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
+                <div className="w-8 h-8 rounded-full border-[3px] border-white/40 border-t-white animate-spin" />
+              </div>
+            )}
+            {campaign.creative.mediaType === 'Video' && !previewPlaying && !previewBuffering && !previewError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/15 pointer-events-none">
+                <div className="w-11 h-11 rounded-full bg-black/50 border border-white/70 flex items-center justify-center text-white shadow">
+                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                </div>
+              </div>
+            )}
+            {previewError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/60 px-4 text-center pointer-events-none">
+                <p className="text-[12px] text-white/95 font-medium">{previewError}</p>
+              </div>
+            )}
+            {campaign.creative.mediaType === 'Video' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const next = !previewMuted;
+                  setPreviewMuted(next);
+                  if (previewVideoRef.current) previewVideoRef.current.muted = next;
+                }}
+                aria-label={previewMuted ? 'Unmute preview video' : 'Mute preview video'}
+                className="absolute right-2 bottom-2 w-7 h-7 rounded-full bg-black/55 text-white flex items-center justify-center"
+              >
+                {previewMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+            )}
           </div>
 
           <input

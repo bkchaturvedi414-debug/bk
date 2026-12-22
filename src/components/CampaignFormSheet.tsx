@@ -21,10 +21,11 @@ import {
   captureFrameFromVideoElement,
   captureThumbnailAndDuration,
   detectFileMediaKind,
-  getPlayableMediaUrl,
+  getCachedPlayableMediaUrl,
   normalizeMediaDataUrl,
   registerPlayableMediaUrl,
   registerTrackedObjectUrl,
+  resolvePlayableMediaUrlAsync,
 } from '../utils/mediaThumbnail';
 import { compressVideoIfNeeded } from '../utils/videoCompressor';
 import { BottomSheet } from './BottomSheet';
@@ -201,6 +202,37 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
   initialCampaignRef.current = initialCampaign;
   const onEnsureMediaLoadedRef = useRef(onEnsureMediaLoaded);
   onEnsureMediaLoadedRef.current = onEnsureMediaLoaded;
+
+  const [resolvedPreviewVideoUrl, setResolvedPreviewVideoUrl] = useState<string | undefined>(
+    undefined
+  );
+
+  useEffect(() => {
+    if (!open || !customMediaDataUrl) {
+      setResolvedPreviewVideoUrl(undefined);
+      return;
+    }
+    const isVideoUrl =
+      mediaKind === 'video' || customMediaDataUrl.startsWith('data:video');
+    if (!isVideoUrl) {
+      setResolvedPreviewVideoUrl(undefined);
+      return;
+    }
+    const cached = getCachedPlayableMediaUrl(customMediaDataUrl, true);
+    if (cached) {
+      setResolvedPreviewVideoUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    void resolvePlayableMediaUrlAsync(customMediaDataUrl, true).then((url) => {
+      if (!cancelled && url) {
+        setResolvedPreviewVideoUrl(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, customMediaDataUrl, mediaKind]);
 
   useEffect(() => {
     if (open && customMediaDataUrl) return;
@@ -900,9 +932,11 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
           {(customMediaDataUrl || customThumbnailDataUrl) && (
             <div className="mt-2 rounded-lg overflow-hidden border border-[#dce1e7] max-h-36 bg-black flex items-center justify-center">
               {isUploadedVideo && customMediaDataUrl ? (
+                resolvedPreviewVideoUrl ? (
                 <video
+                  key={resolvedPreviewVideoUrl}
                   ref={previewVideoRef}
-                  src={getPlayableMediaUrl(customMediaDataUrl, true)}
+                  src={resolvedPreviewVideoUrl}
                   poster={customThumbnailDataUrl}
                   preload="auto"
                   playsInline
@@ -952,6 +986,13 @@ export const CampaignFormSheet: React.FC<CampaignFormSheetProps> = ({
                   }}
                   className="max-h-36 w-full object-contain"
                 />
+                ) : (
+                  <img
+                    src={customThumbnailDataUrl || undefined}
+                    alt="Loading preview"
+                    className="max-h-36 w-full object-contain"
+                  />
+                )
               ) : (
                 <img
                   src={customMediaDataUrl || customThumbnailDataUrl}

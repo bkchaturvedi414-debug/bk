@@ -65,7 +65,10 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const feedProgressRef = useRef<HTMLDivElement | null>(null);
   const storyProgressRef = useRef<HTMLDivElement | null>(null);
+  const storyTopProgressRef = useRef<HTMLDivElement | null>(null);
   const feedTimeRef = useRef<HTMLSpanElement | null>(null);
+  const storyTimeRef = useRef<HTMLSpanElement | null>(null);
+  const pendingPlayRef = useRef(false);
   const elapsedSecRef = useRef(0);
   const totalSecRef = useRef(creative.durationSeconds || 14);
   const lastRenderedSecRef = useRef(-1);
@@ -74,6 +77,8 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   const [selectedFormat, setSelectedFormat] = useState<FacebookFormatLabel>('Mobile feed');
   const [formatsModalOpen, setFormatsModalOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [totalSec, setTotalSec] = useState(creative.durationSeconds || 14);
   const [showPrimaryText, setShowPrimaryText] = useState(false);
@@ -152,22 +157,36 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Reset video playback UI cleanly when switching campaign/media
+  useEffect(() => {
+    setVideoError(null);
+    setIsBuffering(false);
+    pendingPlayRef.current = false;
+  }, [campaign.id, creative.mediaRefId, creative.customMediaDataUrl]);
+
   // Pause video cleanly when switching placement, format, or leaving Ad Preview
   useEffect(() => {
     return () => {
+      pendingPlayRef.current = false;
       videoRef.current?.pause();
     };
   }, [activePlacement, selectedFormat]);
 
   const switchPlacement = (next: 'feed' | 'stories' | 'native') => {
+    pendingPlayRef.current = false;
     videoRef.current?.pause();
     setIsPlaying(false);
+    setIsBuffering(false);
+    setVideoError(null);
     setActivePlacement(next);
   };
 
   const handleSelectFacebookFormat = (format: FacebookFormatLabel) => {
+    pendingPlayRef.current = false;
     videoRef.current?.pause();
     setIsPlaying(false);
+    setIsBuffering(false);
+    setVideoError(null);
     setSelectedFormat(format);
     setActivePlacement('feed');
     setFormatsModalOpen(false);
@@ -180,14 +199,23 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
       feedProgressRef.current.style.width = `${pct}%`;
     }
     if (storyProgressRef.current) {
-      storyProgressRef.current.style.width = `${Math.max(15, pct)}%`;
+      storyProgressRef.current.style.width = `${pct}%`;
+    }
+    if (storyTopProgressRef.current) {
+      storyTopProgressRef.current.style.width = `${pct}%`;
     }
     const wholeSec = Math.floor(curSec);
-    if (wholeSec !== lastRenderedSecRef.current && feedTimeRef.current) {
+    if (wholeSec !== lastRenderedSecRef.current) {
       lastRenderedSecRef.current = wholeSec;
-      feedTimeRef.current.textContent = `${formatDuration(wholeSec)} / ${formatDuration(
+      const clockText = `${formatDuration(wholeSec)} / ${formatDuration(
         Math.max(1, Math.round(safeDur))
       )}`;
+      if (feedTimeRef.current) {
+        feedTimeRef.current.textContent = clockText;
+      }
+      if (storyTimeRef.current) {
+        storyTimeRef.current.textContent = clockText;
+      }
     }
   }, []);
 
@@ -213,11 +241,78 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
   );
 
   const handleVideoEnded = useCallback(() => {
+    pendingPlayRef.current = false;
     setIsPlaying(false);
+    setIsBuffering(false);
     elapsedSecRef.current = 0;
     lastRenderedSecRef.current = -1;
     applyScrubberDom(0, totalSecRef.current);
   }, [applyScrubberDom]);
+
+  const handleVideoError = useCallback((message: string) => {
+    pendingPlayRef.current = false;
+    setIsBuffering(false);
+    setIsPlaying(false);
+    setVideoError(message);
+  }, []);
+
+  const startPlayback = useCallback(
+    (v: HTMLVideoElement) => {
+      setVideoError(null);
+      try {
+        if (v.ended) {
+          v.currentTime = 0;
+        }
+        v.muted = isMuted;
+      } catch {
+        // Ignore seek/mute errors before play
+      }
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            pendingPlayRef.current = false;
+            setIsBuffering(false);
+            setIsPlaying(true);
+          })
+          .catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : '';
+            if (name === 'AbortError') return;
+            // If unmuted autoplay/playback is blocked, retry muted
+            v.muted = true;
+            setIsMuted(true);
+            v.play()
+              .then(() => {
+                pendingPlayRef.current = false;
+                setIsBuffering(false);
+                setIsPlaying(true);
+              })
+              .catch(() => {
+                pendingPlayRef.current = false;
+                setIsBuffering(false);
+                setIsPlaying(false);
+                setVideoError('Video play nahi ho paya.');
+              });
+          });
+      } else {
+        pendingPlayRef.current = false;
+        setIsBuffering(false);
+        setIsPlaying(true);
+      }
+    },
+    [isMuted]
+  );
+
+  const handleVideoReady = useCallback(
+    (v: HTMLVideoElement) => {
+      setVideoError(null);
+      setIsBuffering(false);
+      if (pendingPlayRef.current) {
+        startPlayback(v);
+      }
+    },
+    [startPlayback]
+  );
 
   // Smooth 60fps scrubber & elapsed clock without React re-renders while video plays
   useEffect(() => {
@@ -259,8 +354,19 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
 
   const triggerRetryMedia = () => {
     if (isLoadingCloudMedia) return;
+    setVideoError(null);
     setMediaAttempted(false);
     setRetryCounter((c) => c + 1);
+    const v = videoRef.current;
+    if (v && !isMissingCustomMedia) {
+      pendingPlayRef.current = true;
+      setIsBuffering(true);
+      try {
+        v.load();
+      } catch {
+        setIsBuffering(false);
+      }
+    }
   };
 
   const togglePlayPause = () => {
@@ -270,48 +376,33 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
     }
     const v = videoRef.current;
     if (!v) {
-      if (!hasVideoElement) {
+      if (hasVideoElement) {
+        pendingPlayRef.current = true;
+        setIsBuffering(true);
+      } else {
         setIsPlaying((prev) => !prev);
       }
       return;
     }
     if (v.paused || v.ended) {
-      try {
-        if (v.ended) {
-          v.currentTime = 0;
-        }
-        if (v.error || (v.readyState === 0 && v.networkState === 3)) {
+      if (v.error || (v.readyState === 0 && v.networkState === 3)) {
+        pendingPlayRef.current = true;
+        setVideoError(null);
+        setIsBuffering(true);
+        try {
           v.load();
+        } catch {
+          pendingPlayRef.current = false;
+          setIsBuffering(false);
+          setVideoError('Video reload nahi ho paya.');
         }
-        v.muted = isMuted;
-      } catch {
-        // Ignore seek/reload error before play
+        return;
       }
-      const playPromise = v.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
-          .then(() => {
-            setIsPlaying(true);
-          })
-          .catch((err: unknown) => {
-            const name = err instanceof Error ? err.name : '';
-            if (name === 'AbortError') return;
-            // If unmuted playback is blocked, retry muted
-            v.muted = true;
-            setIsMuted(true);
-            v.play()
-              .then(() => {
-                setIsPlaying(true);
-              })
-              .catch(() => {
-                setIsPlaying(false);
-              });
-          });
-      } else {
-        setIsPlaying(true);
-      }
+      startPlayback(v);
     } else {
+      pendingPlayRef.current = false;
       v.pause();
+      setIsBuffering(false);
       setIsPlaying(false);
     }
   };
@@ -425,6 +516,9 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
+                onVideoBufferingChange={setIsBuffering}
+                onVideoReady={handleVideoReady}
+                onVideoError={handleVideoError}
                 onVideoTimeUpdate={handleVideoTimeUpdate}
                 onVideoEnded={handleVideoEnded}
               />
@@ -438,7 +532,32 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 </div>
               )}
 
-              {!isPlaying && !isLoadingCloudMedia && !isMissingCustomMedia && creative.mediaType === 'Video' && (
+              {videoError && !isLoadingCloudMedia && !isMissingCustomMedia && (
+                <div
+                  className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-black/65 px-5 text-center"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <p className="text-[12px] font-medium text-white/95 leading-snug">
+                    Video play nahi ho raha — Retry dabayein ya Edit setup se MP4 re-upload karein.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={triggerRetryMedia}
+                    className="px-3.5 py-1.5 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold flex items-center gap-1.5 shadow"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
+
+              {isBuffering && !videoError && !isLoadingCloudMedia && !isMissingCustomMedia && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
+                  <div className="w-10 h-10 rounded-full border-[3px] border-white/40 border-t-white animate-spin" />
+                </div>
+              )}
+
+              {!isPlaying && !isBuffering && !videoError && !isLoadingCloudMedia && !isMissingCustomMedia && creative.mediaType === 'Video' && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/10 pointer-events-none">
                   <div className="w-13 h-13 rounded-full bg-black/45 border border-white/60 flex items-center justify-center text-white shadow-md">
                     <Play className="w-6 h-6 fill-white ml-0.5" />
@@ -470,13 +589,51 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
               </div>
 
               <div
-                className="absolute bottom-4 inset-x-3 flex flex-col gap-2"
+                className="absolute bottom-3 inset-x-3 flex flex-col gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 {creative.primaryText && (
                   <p className="text-[11.5px] text-white/95 line-clamp-2 drop-shadow leading-snug">
                     {creative.primaryText}
                   </p>
+                )}
+                {creative.mediaType === 'Video' && (
+                  <div className="flex items-center gap-2 text-white">
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                      className="w-6 h-6 flex items-center justify-center shrink-0"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-3.5 h-3.5 fill-white" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                      )}
+                    </button>
+                    <span
+                      ref={storyTimeRef}
+                      className="text-[11px] font-medium tabular-nums shrink-0 drop-shadow"
+                    >
+                      {formatDuration(Math.floor(elapsedSecRef.current))} / {formatDuration(totalSec)}
+                    </span>
+                    <div
+                      className="flex-1 h-4 flex items-center cursor-pointer relative"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        handleSeek(ratio * totalSec);
+                      }}
+                    >
+                      <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                        <div
+                          ref={storyProgressRef}
+                          className="h-full bg-[#1877f2] rounded-full relative"
+                          style={{ width: `${initialProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -549,13 +706,16 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                   isMuted={isMuted}
                   videoRef={videoRef}
                   onVideoPlayStateChange={setIsPlaying}
+                  onVideoBufferingChange={setIsBuffering}
+                  onVideoReady={handleVideoReady}
+                  onVideoError={handleVideoError}
                   onVideoTimeUpdate={handleVideoTimeUpdate}
                   onVideoEnded={handleVideoEnded}
                 />
 
-                {/* Center Play Overlay Button, Cloud Media Loading, or Retry when missing */}
+                {/* Center Play Overlay Button, Buffering Spinner, Cloud Media Loading, or Retry */}
                 {isLoadingCloudMedia || (isMissingCustomMedia && !cloudAuthReady) ? (
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none">
                     <div className="px-3.5 py-2 rounded-full bg-black/75 text-white text-[12px] font-medium flex items-center gap-2 shadow">
                       <span className="w-3.5 h-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
                       <span>Loading {creative.mediaType === 'Image' ? 'photo' : 'video'}...</span>
@@ -580,10 +740,31 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                       <span>Retry</span>
                     </button>
                   </div>
+                ) : videoError ? (
+                  <div
+                    className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/65 px-5 text-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <p className="text-[12px] font-medium text-white/95 leading-snug">
+                      Video play nahi ho raha — Retry dabayein ya Edit setup se MP4 re-upload karein.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={triggerRetryMedia}
+                      className="px-3.5 py-1.5 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold flex items-center gap-1.5 shadow"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
+                ) : isBuffering ? (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
+                    <div className="w-10 h-10 rounded-full border-[3px] border-white/40 border-t-white animate-spin" />
+                  </div>
                 ) : (
                   !isPlaying &&
                   creative.mediaType === 'Video' && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/10">
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/10 pointer-events-none">
                       <div className="w-13 h-13 rounded-full bg-black/45 border border-white/60 flex items-center justify-center text-white shadow-md">
                         <Play className="w-6 h-6 fill-white ml-0.5" />
                       </div>
@@ -737,6 +918,9 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 isMuted={isMuted}
                 videoRef={videoRef}
                 onVideoPlayStateChange={setIsPlaying}
+                onVideoBufferingChange={setIsBuffering}
+                onVideoReady={handleVideoReady}
+                onVideoError={handleVideoError}
                 onVideoTimeUpdate={handleVideoTimeUpdate}
                 onVideoEnded={handleVideoEnded}
               />
@@ -771,13 +955,46 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                 </div>
               )}
 
+              {videoError && !isLoadingCloudMedia && !isMissingCustomMedia && (
+                <div
+                  className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-black/65 px-5 text-center"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <p className="text-[12px] font-medium text-white/95 leading-snug">
+                    Video play nahi ho raha — Retry dabayein ya Edit setup se MP4 re-upload karein.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={triggerRetryMedia}
+                    className="px-3.5 py-1.5 rounded-full bg-white text-[#1c1e21] text-[12px] font-semibold flex items-center gap-1.5 shadow"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              )}
+
+              {isBuffering && !videoError && !isLoadingCloudMedia && !isMissingCustomMedia && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/20 pointer-events-none">
+                  <div className="w-10 h-10 rounded-full border-[3px] border-white/40 border-t-white animate-spin" />
+                </div>
+              )}
+
+              {!isPlaying && !isBuffering && !videoError && !isLoadingCloudMedia && !isMissingCustomMedia && creative.mediaType === 'Video' && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/10 pointer-events-none">
+                  <div className="w-13 h-13 rounded-full bg-black/45 border border-white/60 flex items-center justify-center text-white shadow-md">
+                    <Play className="w-6 h-6 fill-white ml-0.5" />
+                  </div>
+                </div>
+              )}
+
               {/* Story Progress Bar & Header */}
               <div className="absolute top-0 inset-x-0 p-3 bg-gradient-to-b from-black/70 to-transparent">
                 <div className="h-0.5 bg-white/35 rounded-full overflow-hidden mb-2.5">
                   <div
-                    ref={storyProgressRef}
+                    ref={storyTopProgressRef}
                     className="h-full bg-white"
-                    style={{ width: `${Math.max(15, initialProgressPct)}%` }}
+                    style={{ width: `${initialProgressPct}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between text-white">
@@ -790,24 +1007,77 @@ const AdPreviewScreenInner: React.FC<AdPreviewScreenProps> = ({
                       <div className="text-[10px] text-white/80 mt-0.5">Sponsored</div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      switchPlacement('feed');
-                    }}
-                    className="w-7 h-7 flex items-center justify-center"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {creative.mediaType === 'Video' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsMuted((m) => !m);
+                        }}
+                        aria-label={isMuted ? 'Unmute video' : 'Mute video'}
+                        className="w-7 h-7 flex items-center justify-center"
+                      >
+                        {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        switchPlacement('feed');
+                      }}
+                      className="w-7 h-7 flex items-center justify-center"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Story Bottom CTA Pill */}
+              {/* Story Bottom CTA Pill & Time Controls */}
               <div
-                className="absolute bottom-4 inset-x-4 flex flex-col items-center gap-2"
+                className="absolute bottom-3 inset-x-4 flex flex-col items-center gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
+                {creative.mediaType === 'Video' && (
+                  <div className="w-full flex items-center gap-2 text-white">
+                    <button
+                      type="button"
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? 'Pause video' : 'Play video'}
+                      className="w-6 h-6 flex items-center justify-center shrink-0"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-3.5 h-3.5 fill-white" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                      )}
+                    </button>
+                    <span
+                      ref={storyTimeRef}
+                      className="text-[11px] font-medium tabular-nums shrink-0 drop-shadow"
+                    >
+                      {formatDuration(Math.floor(elapsedSecRef.current))} / {formatDuration(totalSec)}
+                    </span>
+                    <div
+                      className="flex-1 h-4 flex items-center cursor-pointer relative"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        handleSeek(ratio * totalSec);
+                      }}
+                    >
+                      <div className="w-full h-[3px] bg-white/40 rounded-full relative">
+                        <div
+                          ref={storyProgressRef}
+                          className="h-full bg-[#1877f2] rounded-full relative"
+                          style={{ width: `${initialProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setDestinationSheetOpen(true)}

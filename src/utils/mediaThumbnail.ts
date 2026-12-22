@@ -243,6 +243,16 @@ export function normalizeMediaDataUrl(dataUrl: string, isVideoHint: boolean): st
   return dataUrl;
 }
 
+export function getCachedPlayableMediaUrl(
+  dataUrlOrPath: string,
+  isVideoHint = false
+): string | undefined {
+  if (!dataUrlOrPath) return undefined;
+  if (!dataUrlOrPath.startsWith('data:')) return dataUrlOrPath;
+  const fp = dataUrlCacheKey(dataUrlOrPath);
+  return objectUrlCache.get(isVideoHint ? `v:${fp}` : fp) || objectUrlCache.get(fp);
+}
+
 export function getPlayableMediaUrl(dataUrlOrPath: string, isVideoHint = false): string {
   if (!dataUrlOrPath || !dataUrlOrPath.startsWith('data:')) {
     return dataUrlOrPath;
@@ -321,21 +331,25 @@ export async function resolvePlayableMediaUrlAsync(
 
 export async function getPlayableBlobUrlWithMime(
   dataUrlOrPath: string,
-  mimeOverride: string
+  mimeOverride?: string
 ): Promise<string | null> {
-  if (!dataUrlOrPath || !mimeOverride) return null;
+  if (!dataUrlOrPath) return null;
   if (!dataUrlOrPath.startsWith('data:') && !dataUrlOrPath.startsWith('blob:')) {
     return null;
   }
-  const altKey = `mime:${mimeOverride}:${dataUrlCacheKey(dataUrlOrPath)}`;
-  const cached = objectUrlCache.get(altKey);
-  if (cached) return cached;
   try {
     const res = await fetch(dataUrlOrPath);
     if (!res.ok) return null;
     const rawBlob = await res.blob();
     if (!rawBlob || rawBlob.size <= 0) return null;
-    const retyped = new Blob([rawBlob], { type: mimeOverride });
+    const detectedType = (rawBlob.type || '').trim().toLowerCase();
+    const resolvedMime =
+      mimeOverride ||
+      (detectedType.includes('webm') ? 'video/mp4' : detectedType.includes('mp4') ? 'video/webm' : 'video/mp4');
+    const altKey = `mime:${resolvedMime}:${dataUrlCacheKey(dataUrlOrPath)}`;
+    const cached = objectUrlCache.get(altKey);
+    if (cached) return cached;
+    const retyped = new Blob([rawBlob], { type: resolvedMime });
     const url = URL.createObjectURL(retyped);
     objectUrlCache.set(altKey, url);
     return url;
