@@ -71,6 +71,7 @@ import {
   formatAutoSettleDueLabel,
   recordAutoSettleSchedule,
   resolveAccountAutoSettlePlan,
+  safeSlug,
 } from '../utils/autoSettle';
 
 const SEED_CAMPAIGN_IDS = new Set(SEED_CAMPAIGNS.map((c) => c.id));
@@ -2139,7 +2140,8 @@ export function useAdsStore() {
           (a) => a.id === currentAccount.id
         );
         if (updatedAcc && updatedAcc.availableFunds > 0) {
-          recordAutoSettleSchedule(currentAccount.id, baseStamp);
+          const scheduleRunDateISO = runMode === 'today_only' ? todayISO : primaryBucketISO;
+          recordAutoSettleSchedule(currentAccount.id, baseStamp, scheduleRunDateISO);
         } else {
           clearAutoSettleSchedule(currentAccount.id);
         }
@@ -2617,7 +2619,7 @@ export function useAdsStore() {
         transactions: [createdTx, ...prev.transactions],
       }));
 
-      recordAutoSettleSchedule(accountId, now.getTime());
+      recordAutoSettleSchedule(accountId, now.getTime(), todayISO);
 
       const updatedAcc = latestWorkspaceRef.current.accounts.find((a) => a.id === accountId);
       if (updatedAcc) {
@@ -2824,6 +2826,196 @@ export function useAdsStore() {
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [cloudAuthReady, cloudSyncStatus, cloudUser, settleDueRemainingBalances]);
+
+  const payRemainingBalance = useCallback(
+    (
+      accountId: string,
+      targetDateISO: string,
+      customAmount?: number
+    ): BillingTransaction | null => {
+      const snapshot = latestWorkspaceRef.current;
+      const acc = snapshot.accounts.find((a) => a.id === accountId);
+      if (!acc) return null;
+
+      const r2 = (n: number) => Math.round(n * 100) / 100;
+      const available = r2(Math.max(0, Number(acc.availableFunds) || 0));
+      if (available <= 0) return null;
+
+      const requested =
+        customAmount !== undefined && Number.isFinite(customAmount) && customAmount > 0
+          ? r2(customAmount)
+          : available;
+      const totalPaid = r2(Math.min(available, requested));
+      if (totalPaid <= 0) return null;
+
+      const validDateISO = /^\d{4}-\d{2}-\d{2}$/.test(targetDateISO)
+        ? targetDateISO
+        : getLocalDateISO(0);
+      const subtotal = r2(totalPaid / 1.18);
+      const tax = r2(totalPaid - subtotal);
+      const nextRemaining = Math.max(0, r2(available - totalPaid));
+
+      // Prefer Active campaigns; fall back to the most recent campaign on this account if all are paused
+      const accountCamps = snapshot.campaigns.filter((c) => c.accountId === accountId);
+      const activeCamps = accountCamps.filter((c) => c.status === 'Active');
+      const targetCamps =
+        activeCamps.length > 0
+          ? activeCamps
+          : accountCamps.length > 0
+            ? [accountCamps[0]]
+            : [];
+
+      const updatedCampaignById = new Map<string, Campaign>();
+      let totalImprAdded = 0;
+
+      if (targetCamps.length > 0 && subtotal > 0) {
+        const totalBudgetWeight = targetCamps.reduce(
+          (sum, c) => sum + Math.max(1, Number(c.dailyBudget) || 1),
+          0
+        );
+        let spentAssigned = 0;
+        const targetKey = `${DAY_KEY_PREFIX}${validDateISO}`;
+
+        targetCamps.forEach((camp, idx) => {
+          const isLast = idx === targetCamps.length - 1;
+          const share = isLast
+            ? Math.max(0, r2(subtotal - spentAssigned))
+            : r2(
+                subtotal *
+                  (Math.max(1, Number(camp.dailyBudget) || 1) / Math.max(1, totalBudgetWeight))
+              );
+          spentAssigned = r2(spentAssigned + share);
+
+          const cprTarget = 12.6 + (idx % 4) * 1.4;
+          const cpcTarget = 11.7 + (idx % 4) * 1.3;
+          const resultsAdded =
+            share >= 10 ? Math.max(1, Math.round(share / cprTarget)) : share > 0 ? 1 : 0;
+          const clicksAdded =
+            share >= 10 ? Math.max(1, Math.round(share / cpcTarget)) : share > 0 ? 1 : 0;
+          const imprAdded =
+            clicksAdded > 0
+              ? Math.max(clicksAdded * 46, Math.round(clicksAdded * (54 + (idx % 3) * 4)))
+              : 0;
+          const reachAdded =
+            imprAdded > 0 ? Math.max(clicksAdded * 42, Math.round(imprAdded * 0.94)) : 0;
+          totalImprAdded += imprAdded;
+
+          const addSnap: CampaignMetricSnapshot = {
+            results: resultsAdded,
+            amountSpent: share,
+            reach: reachAdded,
+            impressions: imprAdded,
+            linkClicks: clicksAdded,
+          };
+
+          const rawMap = (camp.metricsByDate || {}) as Record<string, CampaignMetricSnapshot>;
+          const daily: Record<string, CampaignMetricSnapshot> = {};
+          if (hasDayBuckets(rawMap)) {
+            for (const [k, v] of Object.entries(rawMap)) {
+              if (k.startsWith(DAY_KEY_PREFIX) && v) {
+                daily[k] = { ...v };
+              }
+            }
+          } else {
+            const prevT = rawMap.today || EMPTY_METRIC_SNAPSHOT;
+            const prevY = rawMap.yesterday || EMPTY_METRIC_SNAPSHOT;
+            daily[`${DAY_KEY_PREFIX}${getLocalDateISO(0)}`] = { ...prevT };
+            daily[`${DAY_KEY_PREFIX}${getLocalDateISO(-1)}`] = { ...prevY };
+          }
+
+          const existingDaySnap = daily[targetKey] || EMPTY_METRIC_SNAPSHOT;
+          daily[targetKey] = addMetricSnapshots(existingDaySnap, addSnap);
+
+          updatedCampaignById.set(camp.id, {
+            ...camp,
+            metricsByDate: buildMetricsByDateFromDaily(daily),
+          });
+        });
+      }
+
+      const existingTxIds = new Set(snapshot.transactions.map((t) => t.transactionId));
+      const txNumber = generateUniqueMetaTxId(existingTxIds);
+      const primaryCampName = targetCamps[0]?.name || `${acc.name} Ad Campaign`;
+      const nowMs = Date.now();
+      const shortDate = formatShortDateFromISO(validDateISO);
+      const fullDate = formatFullDateFromISO(validDateISO);
+
+      const paidTx: BillingTransaction = {
+        id: `tx-manualpay-${safeSlug(acc.id)}-${nowMs}`,
+        accountId: acc.id,
+        dateISO: validDateISO,
+        displayDateShort: shortDate,
+        displayDateFull: fullDate,
+        status: 'Paid',
+        amount: totalPaid,
+        subtotal,
+        tax,
+        billingReason: 'Ad costs since your last bill.',
+        paymentMethod: 'Prepaid balance',
+        transactionId: txNumber,
+        productType: 'Facebook',
+        billingAddress: acc.billingAddress || 'UP',
+        campaignDateRange: `From ${fullDate} to ${fullDate}`,
+        campaigns: [
+          {
+            campaignName: primaryCampName,
+            amount: subtotal,
+            impressions: totalImprAdded,
+          },
+        ],
+      };
+
+      if (nextRemaining <= 0) {
+        clearAutoSettleSchedule(acc.id);
+      }
+
+      setWorkspace((prev) => ({
+        ...prev,
+        accounts: prev.accounts.map((a) => {
+          if (a.id !== acc.id) return a;
+          const nextNotifs = [
+            {
+              id: `notif-manualpay-${nowMs}-${a.id.slice(-4)}`,
+              title: 'Remaining balance paid',
+              body: `${totalPaid.toFixed(2)} ${a.currency} paid for ${shortDate} and recorded in Billing.`,
+              timeAgo: 'Just now',
+              unread: true,
+              category: 'billing' as const,
+            },
+            ...a.notifications,
+          ].slice(0, 20);
+          return {
+            ...a,
+            availableFunds: nextRemaining,
+            spendingLimitRemaining: nextRemaining,
+            notifications: nextNotifs,
+          };
+        }),
+        campaigns: prev.campaigns.map((c) => updatedCampaignById.get(c.id) || c),
+        transactions: [paidTx, ...prev.transactions].sort(
+          (a, b) => b.dateISO.localeCompare(a.dateISO) || b.id.localeCompare(a.id)
+        ),
+      }));
+
+      const updatedAcc = latestWorkspaceRef.current.accounts.find((a) => a.id === acc.id);
+      runCloudTask(async () => {
+        const activeUid = auth.currentUser!.uid;
+        if (updatedAcc) {
+          await cloudAddFunds(activeUid, updatedAcc, paidTx);
+        }
+        for (const camp of updatedCampaignById.values()) {
+          await cloudUpdateCampaign(
+            activeUid,
+            camp,
+            cloudMetaRef.current.campaignCreatedAtMap[camp.id]
+          ).catch(() => {});
+        }
+      });
+
+      return paidTx;
+    },
+    [runCloudTask, setWorkspace]
+  );
 
   const getAccountAutoSettleLabel = useCallback(
     (accountId: string): string | null => {
@@ -3043,6 +3235,7 @@ export function useAdsStore() {
     deleteCampaign,
     toggleAdLike,
     addFunds,
+    payRemainingBalance,
     getAccountAutoSettleLabel,
     addPaymentMethod,
     removePaymentMethod,

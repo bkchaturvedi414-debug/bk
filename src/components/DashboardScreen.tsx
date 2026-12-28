@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Check,
   ChevronRight,
@@ -114,6 +115,7 @@ interface DashboardScreenProps {
   onToggleCampaignStatus: (campaignId: string) => void;
   onDeleteCampaign: (campaignId: string) => void;
   onOpenBilling: () => void;
+  onAddFunds?: (accountId: string, amount: number, methodLabel: string) => void;
   onRefresh: () => void;
   onMarkNotificationsRead: () => void;
   onResetWorkspace: () => void;
@@ -171,6 +173,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onToggleCampaignStatus,
   onDeleteCampaign,
   onOpenBilling,
+  onAddFunds,
   onRefresh,
   onMarkNotificationsRead,
   onResetWorkspace,
@@ -224,6 +227,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [analyseSheetOpen, setAnalyseSheetOpen] = useState(false);
   const [menuCampaign, setMenuCampaign] = useState<Campaign | null>(null);
   const [confirmDeleteCampaign, setConfirmDeleteCampaign] = useState<Campaign | null>(null);
+  const [addFundsSheetOpen, setAddFundsSheetOpen] = useState(false);
+  const [quickFundsAmount, setQuickFundsAmount] = useState('1000');
+  const [quickFundsMethod, setQuickFundsMethod] = useState('Manual payment');
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -284,6 +290,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   const selectedDateOption = getDateOption(dateFilter);
   const currency = account.currency;
+  const isOutOfFunds = (Number(account.availableFunds) || 0) <= 0;
 
   const totalResults = campaigns.reduce(
     (sum, c) => sum + getCampaignMetricsForDate(c, dateFilter).results,
@@ -341,11 +348,17 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#6d7075] leading-[1.2] mt-[0.1875rem]">
               <span
                 className={`w-[0.4375rem] h-[0.4375rem] rounded-full shrink-0 ${
-                  activeCampaignsCount > 0 ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
+                  isOutOfFunds
+                    ? 'bg-[#d93025]'
+                    : activeCampaignsCount > 0
+                      ? 'bg-[#1e8e4e]'
+                      : 'bg-[#8a8d91]'
                 }`}
               />
               <span className="truncate tabular-nums">
-                {activeCampaignsCount} active {activeCampaignsCount === 1 ? 'campaign' : 'campaigns'}
+                {isOutOfFunds
+                  ? 'Spend limit reached'
+                  : `${activeCampaignsCount} active ${activeCampaignsCount === 1 ? 'campaign' : 'campaigns'}`}
               </span>
             </div>
           </button>
@@ -468,6 +481,41 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               onTouchCancel={handleTouchEnd}
               className="flex-1 overflow-y-auto overscroll-y-contain px-[0.9375rem] pt-[0.0625rem] pb-[5.5rem] space-y-[0.9375rem] no-scrollbar"
             >
+              {/* Out-of-Funds Warning Banner matching Meta Ads Manager screenshot */}
+              {isOutOfFunds && (
+                <div className="bg-white rounded-[4px] px-[1rem] py-[1rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)]">
+                  <div className="flex flex-col items-start">
+                    <div className="mb-[0.625rem]">
+                      <AlertTriangle className="w-[1.25rem] h-[1.25rem] fill-[#e5484d] text-[#e5484d] stroke-white stroke-[1.6]" />
+                    </div>
+                    <h2 className="text-[1.0625rem] font-bold text-[#111214] leading-[1.25]">
+                      Add funds to start advertising again
+                    </h2>
+                    <p className="text-[0.875rem] text-[#4b4f56] leading-[1.4] mt-[0.25rem]">
+                      Your ads are not delivering because you&apos;re out of available funds. Add
+                      funds to your account to resume your ads.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onAddFunds) {
+                          setQuickFundsMethod(
+                            account.paymentMethods[0]?.label || 'Manual payment'
+                          );
+                          setQuickFundsAmount('1000');
+                          setAddFundsSheetOpen(true);
+                        } else {
+                          onOpenBilling();
+                        }
+                      }}
+                      className="mt-[0.875rem] w-full h-[2.5625rem] rounded-[4px] bg-[#1877f2] hover:bg-[#166fe5] active:bg-[#1464d6] text-white text-[0.9375rem] font-semibold transition-colors"
+                    >
+                      Add funds
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Summary Card 1: Total amount spent + Spending limit */}
               <div className="bg-white rounded-[1.5px] px-[1rem] py-[0.75rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] grid grid-cols-[1fr_1.12fr] gap-[0.5rem] items-stretch">
                 <div className="min-w-0 flex flex-col justify-between">
@@ -488,13 +536,19 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <span className="truncate">Spending limit</span>
                     <ChevronRight className="w-[0.9375rem] h-[0.9375rem] text-[#222222] stroke-[2.2] shrink-0" />
                   </div>
-                  <div
-                    className={`text-[0.78125rem] font-bold tabular-nums pb-[0.0625rem] leading-[1.2] truncate ${
-                      account.availableFunds < 2000 ? 'text-[#7c1d2a]' : 'text-[#111214]'
-                    }`}
-                  >
-                    {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
-                  </div>
+                  {isOutOfFunds ? (
+                    <div className="text-[0.78125rem] font-semibold text-[#d93025] leading-[1.22] pb-[0.0625rem]">
+                      Account spending limit reached
+                    </div>
+                  ) : (
+                    <div
+                      className={`text-[0.78125rem] font-bold tabular-nums pb-[0.0625rem] leading-[1.2] truncate ${
+                        account.availableFunds < 2000 ? 'text-[#7c1d2a]' : 'text-[#111214]'
+                      }`}
+                    >
+                      {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
+                    </div>
+                  )}
                 </button>
               </div>
 
@@ -698,7 +752,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                             </div>
                             <span
                               className={`absolute -bottom-[0.125rem] -right-[0.125rem] w-[0.6875rem] h-[0.6875rem] rounded-full border-[2px] border-white ${
-                                isActive ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
+                                isActive && !isOutOfFunds ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
                               }`}
                             />
                           </div>
@@ -708,14 +762,25 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                               {campaign.name}
                             </div>
                             <div className="flex items-center gap-[0.25rem] text-[0.78125rem] leading-[1.25] mt-[0.1875rem]">
-                              <span
-                                className={`font-medium ${
-                                  isActive ? 'text-[#367c6a]' : 'text-[#6d7075]'
-                                }`}
-                              >
-                                {campaign.status}
-                              </span>
-                              <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                              {isActive && isOutOfFunds ? (
+                                <>
+                                  <span className="font-medium text-[#6d7075]">Not delivering</span>
+                                  <span className="text-[#6d7075]">•</span>
+                                  <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span
+                                    className={`font-medium ${
+                                      isActive ? 'text-[#367c6a]' : 'text-[#6d7075]'
+                                    }`}
+                                  >
+                                    {campaign.status}
+                                  </span>
+                                  <span className="text-[#6d7075]">•</span>
+                                  <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </button>
@@ -1900,6 +1965,86 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </div>
           </div>
         )}
+      </BottomSheet>
+
+      {/* Quick Add Funds Sheet (from Dashboard out-of-funds card) */}
+      <BottomSheet
+        open={addFundsSheetOpen}
+        onClose={() => setAddFundsSheetOpen(false)}
+        title="Add funds"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const num = Number(quickFundsAmount);
+            if (!onAddFunds || !Number.isFinite(num) || num <= 0) return;
+            onAddFunds(account.id, num, quickFundsMethod);
+            setAddFundsSheetOpen(false);
+          }}
+          className="px-5 py-2 space-y-4"
+        >
+          <p className="text-[13px] text-[#4b4f56] leading-snug">
+            Add prepaid funds to <strong>{account.name}</strong> to resume delivering your ads and
+            record a <strong>Funded</strong> entry in Billing.
+          </p>
+          <div>
+            <label className="block text-[13px] font-semibold text-[#1c1e21] mb-1.5">
+              Amount ({account.currency})
+            </label>
+            <div className="relative">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#65676b] font-bold">
+                {getCurrencySymbol(account.currency)}
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min="1"
+                value={quickFundsAmount}
+                onChange={(e) => setQuickFundsAmount(e.target.value)}
+                className="w-full h-11 pl-8 pr-3 rounded-lg bg-[#f5f6f8] border border-[#dce1e7] text-[#1c1e21] text-[16px] font-bold tabular-nums focus:outline-none focus:border-[#1877f2]"
+                required
+              />
+            </div>
+            <div className="flex gap-2 mt-2">
+              {['500', '1000', '5000', '15400'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setQuickFundsAmount(preset)}
+                  className="px-2.5 py-1 rounded-md bg-[#eef2f6] text-[12px] font-semibold text-[#1c1e21] hover:bg-[#e1e7ee] tabular-nums"
+                >
+                  +{getCurrencySymbol(account.currency)}
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="block text-[13px] font-semibold text-[#1c1e21] mb-1.5">
+              Payment method
+            </label>
+            <select
+              value={quickFundsMethod}
+              onChange={(e) => setQuickFundsMethod(e.target.value)}
+              className="w-full h-11 px-3 rounded-lg bg-[#f5f6f8] border border-[#dce1e7] text-[#1c1e21] text-[14px]"
+            >
+              <option value="Manual payment">Manual payment</option>
+              <option value="UPI">UPI</option>
+              <option value="NetBanking">NetBanking</option>
+              {account.paymentMethods.map((pm) => (
+                <option key={pm.id} value={pm.label}>
+                  {pm.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="submit"
+            className="w-full h-11 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] text-white font-semibold text-[14px]"
+          >
+            Add funds
+          </button>
+        </form>
       </BottomSheet>
     </div>
   );

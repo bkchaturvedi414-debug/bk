@@ -1,13 +1,12 @@
 import type { AdAccount, BillingTransaction, Campaign } from '../types/ads';
 
 export const AUTO_SETTLE_STORAGE_KEY = 'meta_ads_auto_settle_v1';
-export const AUTO_SETTLE_DELAY_MS = 7.5 * 60 * 60 * 1000; // 7.5 hours
-const MIN_SETTLE_DELAY_MS = 60 * 60 * 1000; // 1 hour minimum if funded right before midnight
 const SAME_DAY_NIGHT_HOUR = 23;
 const SAME_DAY_NIGHT_MINUTE = 15;
 
 export interface AutoSettleScheduleEntry {
   fundedAtMs: number;
+  runDateISO?: string;
   dueAtMs: number;
   targetDateISO: string;
 }
@@ -16,13 +15,14 @@ export interface AutoSettlePlan {
   accountId: string;
   remainingAmount: number;
   fundedAtMs: number;
+  runDateISO: string;
   dueAtMs: number;
   targetDateISO: string;
   settlementTxId: string;
   activeCampaigns: Campaign[];
 }
 
-function toLocalDateISO(ms: number): string {
+export function toLocalDateISO(ms: number): string {
   const d = new Date(ms);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -30,34 +30,58 @@ function toLocalDateISO(ms: number): string {
   return `${y}-${m}-${day}`;
 }
 
-function safeSlug(raw: string): string {
-  return (raw || 'acc')
-    .replace(/[^a-zA-Z0-9_-]/g, '')
-    .slice(0, 48) || 'acc';
+export function addDaysToISO(iso: string, deltaDays: number): string {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!parts) return toLocalDateISO(Date.now() + deltaDays * 86_400_000);
+  const d = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), 12, 0, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+  return toLocalDateISO(d.getTime());
 }
 
-export function computeAutoSettleDueAt(fundedAtMs: number): {
-  dueAtMs: number;
-  targetDateISO: string;
-} {
-  const baseDate = new Date(fundedAtMs);
-  const targetDateISO = toLocalDateISO(fundedAtMs);
-  const sameDayNight = new Date(
-    baseDate.getFullYear(),
-    baseDate.getMonth(),
-    baseDate.getDate(),
+function endOfDayNightMs(iso: string): number {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!parts) {
+    const now = new Date();
+    now.setHours(SAME_DAY_NIGHT_HOUR, SAME_DAY_NIGHT_MINUTE, 0, 0);
+    return now.getTime();
+  }
+  return new Date(
+    Number(parts[1]),
+    Number(parts[2]) - 1,
+    Number(parts[3]),
     SAME_DAY_NIGHT_HOUR,
     SAME_DAY_NIGHT_MINUTE,
     0,
     0
   ).getTime();
+}
 
-  const delayTarget = fundedAtMs + AUTO_SETTLE_DELAY_MS;
-  const earliestAllowed = fundedAtMs + MIN_SETTLE_DELAY_MS;
-  const cappedByNight = Math.min(delayTarget, sameDayNight);
-  const dueAtMs = Math.max(earliestAllowed, cappedByNight);
+export function safeSlug(raw: string): string {
+  return (raw || 'acc').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'acc';
+}
 
-  return { dueAtMs, targetDateISO };
+/**
+ * Rules requested by user:
+ * - Run on Yesterday (runDateISO = today - 1 day) -> settles by Today night (23:15).
+ * - Run on Today (runDateISO = today) -> settles by Tomorrow night (23:15).
+ * - Run on any custom date D -> settles on D + 1 day night (23:15).
+ */
+export function computeAutoSettleDueAt(
+  fundedAtMs: number,
+  runDateISO?: string
+): {
+  runDateISO: string;
+  dueAtMs: number;
+  targetDateISO: string;
+} {
+  const effectiveRunISO =
+    runDateISO && /^\d{4}-\d{2}-\d{2}$/.test(runDateISO)
+      ? runDateISO
+      : toLocalDateISO(fundedAtMs);
+  const targetDateISO = addDaysToISO(effectiveRunISO, 1);
+  const dueAtMs = endOfDayNightMs(targetDateISO);
+
+  return { runDateISO: effectiveRunISO, dueAtMs, targetDateISO };
 }
 
 export function readAutoSettleSchedules(): Record<string, AutoSettleScheduleEntry> {
@@ -72,11 +96,20 @@ export function readAutoSettleSchedules(): Record<string, AutoSettleScheduleEntr
   }
 }
 
-export function recordAutoSettleSchedule(accountId: string, fundedAtMs = Date.now()): void {
+export function recordAutoSettleSchedule(
+  accountId: string,
+  fundedAtMs = Date.now(),
+  runDateISO?: string
+): void {
   if (typeof window === 'undefined' || !accountId) return;
-  const { dueAtMs, targetDateISO } = computeAutoSettleDueAt(fundedAtMs);
+  const computed = computeAutoSettleDueAt(fundedAtMs, runDateISO);
   const map = readAutoSettleSchedules();
-  map[accountId] = { fundedAtMs, dueAtMs, targetDateISO };
+  map[accountId] = {
+    fundedAtMs,
+    runDateISO: computed.runDateISO,
+    dueAtMs: computed.dueAtMs,
+    targetDateISO: computed.targetDateISO,
+  };
   try {
     window.localStorage.setItem(AUTO_SETTLE_STORAGE_KEY, JSON.stringify(map));
   } catch {
@@ -104,6 +137,28 @@ function extractMsFromId(id: string, prefixRegex: RegExp): number | null {
   return ms;
 }
 
+function inferRunDateFromSiblingPaidTx(
+  accountId: string,
+  fundedAtMs: number,
+  transactions: BillingTransaction[]
+): string | null {
+  let matchedRunISO: string | null = null;
+  for (const tx of transactions) {
+    if (tx.accountId !== accountId || tx.status !== 'Paid') continue;
+    const ms = extractMsFromId(tx.id, /^tx-paid-[ytc]-(\d{13})/);
+    if (!ms || Math.abs(ms - fundedAtMs) > 10_000) continue;
+    if (tx.id.startsWith('tx-paid-y-') || tx.id.startsWith('tx-paid-c-')) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tx.dateISO)) {
+        return tx.dateISO;
+      }
+    }
+    if (tx.id.startsWith('tx-paid-t-') && /^\d{4}-\d{2}-\d{2}$/.test(tx.dateISO)) {
+      matchedRunISO = tx.dateISO;
+    }
+  }
+  return matchedRunISO;
+}
+
 export function resolveAccountAutoSettlePlan(
   account: AdAccount,
   campaigns: Campaign[],
@@ -126,11 +181,13 @@ export function resolveAccountAutoSettlePlan(
 
   // Check latest synced Funded transaction timestamp (works cross-device via Firestore)
   let latestFundMs = 0;
+  let latestFundDateISO: string | null = null;
   for (const tx of transactions) {
     if (tx.accountId !== account.id || tx.status !== 'Funded') continue;
     const ms = extractMsFromId(tx.id, /^tx-fund-(\d{13})/);
     if (ms && ms > latestFundMs) {
       latestFundMs = ms;
+      latestFundDateISO = /^\d{4}-\d{2}-\d{2}$/.test(tx.dateISO) ? tx.dateISO : null;
     }
   }
 
@@ -153,7 +210,19 @@ export function resolveAccountAutoSettlePlan(
 
   if (!fundedAtMs) return null;
 
-  const { dueAtMs, targetDateISO } = computeAutoSettleDueAt(fundedAtMs);
+  // Pick the best runDateISO (yesterday vs today vs custom)
+  let effectiveRunISO: string | undefined;
+  if (savedMs >= latestFundMs && saved?.runDateISO && /^\d{4}-\d{2}-\d{2}$/.test(saved.runDateISO)) {
+    effectiveRunISO = saved.runDateISO;
+  } else {
+    const siblingISO = inferRunDateFromSiblingPaidTx(account.id, fundedAtMs, transactions);
+    effectiveRunISO = siblingISO || latestFundDateISO || toLocalDateISO(fundedAtMs);
+  }
+
+  const { runDateISO, dueAtMs, targetDateISO } = computeAutoSettleDueAt(
+    fundedAtMs,
+    effectiveRunISO
+  );
   const settlementTxId = `tx-autosettle-${safeSlug(account.id)}-${Math.floor(fundedAtMs / 1000)}`;
 
   // Idempotency guard: never settle the same funded cycle twice (even across devices)
@@ -165,6 +234,7 @@ export function resolveAccountAutoSettlePlan(
     accountId: account.id,
     remainingAmount,
     fundedAtMs,
+    runDateISO,
     dueAtMs,
     targetDateISO,
     settlementTxId,
@@ -180,8 +250,13 @@ export function formatAutoSettleDueLabel(dueAtMs: number, targetDateISO: string)
     hour12: true,
   });
   const todayISO = toLocalDateISO(Date.now());
+  const tomorrowISO = addDaysToISO(todayISO, 1);
+
   if (targetDateISO === todayISO) {
     return `Remaining balance will auto-pay to active ads by ${timeText} today.`;
+  }
+  if (targetDateISO === tomorrowISO) {
+    return `Remaining balance will auto-pay to active ads by ${timeText} tomorrow.`;
   }
   const dateLabel = due.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   return `Remaining balance will auto-pay to active ads by ${timeText} (${dateLabel}).`;

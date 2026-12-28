@@ -397,6 +397,7 @@ export default function App() {
         store.deleteCampaign(id);
       }}
       onOpenBilling={() => navigateTo({ name: 'billing', accountId: store.currentAccount.id })}
+      onAddFunds={store.addFunds}
       onRefresh={() => {
         void store.refreshData();
       }}
@@ -583,6 +584,7 @@ export default function App() {
             navigateTo({ name: 'payment_activity', accountId: targetAcc.id })
           }
           onAddFunds={store.addFunds}
+          onPayRemainingBalance={store.payRemainingBalance}
           onAddPaymentMethod={store.addPaymentMethod}
           onRemovePaymentMethod={store.removePaymentMethod}
           onDismissTaxBanner={store.dismissTaxBanner}
