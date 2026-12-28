@@ -45,7 +45,14 @@ import {
   getDateOption,
   getDateRangeOptions,
 } from '../utils/format';
-import { getCampaignMetricsForDate } from '../utils/dateMetrics';
+import { getCampaignMetricsForDate, getLocalDateISO } from '../utils/dateMetrics';
+
+function formatShortDateFromISO(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
 import { AdCreativeVisual } from './AdCreativeVisual';
 import {
   ALL_STATUS_NOTIF_ICONS,
@@ -116,6 +123,12 @@ interface DashboardScreenProps {
   onDeleteCampaign: (campaignId: string) => void;
   onOpenBilling: () => void;
   onAddFunds?: (accountId: string, amount: number, methodLabel: string) => void;
+  autoSettleLabel?: string | null;
+  onPayRemainingBalance?: (
+    accountId: string,
+    targetDateISO: string,
+    amount?: number
+  ) => unknown;
   onRefresh: () => void;
   onMarkNotificationsRead: () => void;
   onResetWorkspace: () => void;
@@ -174,6 +187,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onDeleteCampaign,
   onOpenBilling,
   onAddFunds,
+  autoSettleLabel = null,
+  onPayRemainingBalance,
   onRefresh,
   onMarkNotificationsRead,
   onResetWorkspace,
@@ -230,6 +245,11 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [addFundsSheetOpen, setAddFundsSheetOpen] = useState(false);
   const [quickFundsAmount, setQuickFundsAmount] = useState('1000');
   const [quickFundsMethod, setQuickFundsMethod] = useState('Manual payment');
+  const [payRemainingOpen, setPayRemainingOpen] = useState(false);
+  const [payDateMode, setPayDateMode] = useState<'yesterday' | 'today' | 'custom'>('today');
+  const [payCustomDateISO, setPayCustomDateISO] = useState(() => getLocalDateISO(0));
+  const [payAmount, setPayAmount] = useState('');
+  const [settingsToast, setSettingsToast] = useState<string | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -936,6 +956,62 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <span>Log out</span>
               </button>
             </div>
+          </div>
+
+          {/* Remaining Balance & Auto-Pay Controls (moved from Billing into Settings) */}
+          <div className="bg-white rounded-[4px] p-4 shadow-[0_1px_2.5px_rgba(0,0,0,0.08)] border border-black/[0.04] space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-[14px] font-medium text-[#1c1e21]">Remaining balance</h3>
+                <p className="text-[12px] text-[#65676b] mt-0.5 leading-snug">
+                  {account.availableFunds > 0
+                    ? autoSettleLabel ||
+                      'Manually pay remaining funds on Yesterday, Today, or any custom date.'
+                    : 'No remaining funds available to settle right now.'}
+                </p>
+              </div>
+              <span className="text-[15px] font-bold text-[#1c1e21] tabular-nums shrink-0">
+                {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+              {onPayRemainingBalance && (
+                <button
+                  type="button"
+                  disabled={account.availableFunds <= 0}
+                  onClick={() => {
+                    setPayDateMode('today');
+                    setPayCustomDateISO(getLocalDateISO(0));
+                    setPayAmount(account.availableFunds.toFixed(2));
+                    setPayRemainingOpen(true);
+                  }}
+                  className="h-10 px-3 rounded-[4px] bg-[#1877f2] hover:bg-[#166fe5] disabled:bg-[#c9ced6] disabled:text-[#65676b] text-white text-[13px] font-medium transition-colors"
+                >
+                  Pay remaining
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (onAddFunds) {
+                    setQuickFundsMethod(account.paymentMethods[0]?.label || 'Manual payment');
+                    setQuickFundsAmount('1000');
+                    setAddFundsSheetOpen(true);
+                  } else {
+                    onOpenBilling();
+                  }
+                }}
+                className={`h-10 px-3 rounded-[4px] bg-[#f4f6f9] hover:bg-[#ebeff4] text-[#1c1e21] text-[13px] font-medium ${
+                  onPayRemainingBalance ? '' : 'col-span-2'
+                }`}
+              >
+                Add funds
+              </button>
+            </div>
+            {settingsToast && (
+              <p className="text-[12px] font-medium text-[#147a47] pt-0.5">{settingsToast}</p>
+            )}
           </div>
 
           {/* Full Screen System Controls */}
@@ -2045,6 +2121,155 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             Add funds
           </button>
         </form>
+      </BottomSheet>
+
+      {/* Pay Remaining Balance Sheet (opened from Settings tab) */}
+      <BottomSheet
+        open={payRemainingOpen}
+        onClose={() => setPayRemainingOpen(false)}
+        title="Pay remaining balance"
+      >
+        {(() => {
+          const resolvedPayDateISO =
+            payDateMode === 'yesterday'
+              ? getLocalDateISO(-1)
+              : payDateMode === 'today'
+                ? getLocalDateISO(0)
+                : payCustomDateISO || getLocalDateISO(0);
+          const parsedPayAmount = Math.min(
+            account.availableFunds,
+            Math.max(0, Number(payAmount) || 0)
+          );
+          const paySubtotal = Math.round((parsedPayAmount / 1.18) * 100) / 100;
+          const payTax = Math.round((parsedPayAmount - paySubtotal) * 100) / 100;
+          const shortPayDate = formatShortDateFromISO(resolvedPayDateISO);
+
+          return (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!onPayRemainingBalance || parsedPayAmount <= 0) return;
+                onPayRemainingBalance(account.id, resolvedPayDateISO, parsedPayAmount);
+                setPayRemainingOpen(false);
+                setSettingsToast(
+                  `Paid ${formatMoney(parsedPayAmount, currency)} on ${shortPayDate} (recorded in Billing)`
+                );
+                window.setTimeout(() => setSettingsToast(null), 3200);
+              }}
+              className="px-5 py-2 space-y-4"
+            >
+              <p className="text-[13px] text-[#4b4f56] leading-snug">
+                Moves prepaid balance into ad spend on your chosen date and records a{' '}
+                <strong>Paid</strong> bill in Billing &rarr; Payment activity.
+              </p>
+
+              <div>
+                <label className="block text-[13px] font-semibold text-[#1c1e21] mb-1.5">
+                  Select payment date
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'yesterday', label: 'Yesterday' },
+                      { id: 'today', label: 'Today' },
+                      { id: 'custom', label: 'Custom date' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setPayDateMode(opt.id);
+                        if (opt.id === 'custom' && !payCustomDateISO) {
+                          setPayCustomDateISO(getLocalDateISO(0));
+                        }
+                      }}
+                      className={`h-10 rounded-lg text-[12.5px] font-semibold border transition-colors ${
+                        payDateMode === opt.id
+                          ? 'bg-[#1877f2] border-[#1877f2] text-white'
+                          : 'bg-[#f5f6f8] border-[#dce1e7] text-[#1c1e21] hover:bg-[#ebedf0]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {payDateMode === 'custom' && (
+                  <input
+                    type="date"
+                    value={payCustomDateISO}
+                    onChange={(e) => setPayCustomDateISO(e.target.value)}
+                    className="mt-2.5 w-full h-11 px-3 rounded-lg bg-[#f5f6f8] border border-[#dce1e7] text-[#1c1e21] text-[14px] focus:outline-none focus:border-[#1877f2]"
+                    required
+                  />
+                )}
+                <p className="text-[12px] text-[#65676b] mt-1.5">
+                  Selected date: <strong className="text-[#1c1e21]">{shortPayDate}</strong>
+                </p>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-[13px] font-semibold text-[#1c1e21]">
+                    Amount to pay ({currency})
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setPayAmount(account.availableFunds.toFixed(2))}
+                    className="text-[12px] font-semibold text-[#1877f2] hover:underline"
+                  >
+                    Full ({formatMoney(account.availableFunds, currency)})
+                  </button>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#65676b] font-bold">
+                    {getCurrencySymbol(currency)}
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    max={account.availableFunds}
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full h-11 pl-8 pr-3 rounded-lg bg-[#f5f6f8] border border-[#dce1e7] text-[#1c1e21] text-[16px] font-bold tabular-nums focus:outline-none focus:border-[#1877f2]"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[#f5f6f8] border border-[#e4e6eb] px-3.5 py-2.5 space-y-1 text-[12px]">
+                <div className="flex items-center justify-between text-[#65676b]">
+                  <span>Ad spend (excl. GST)</span>
+                  <span className="tabular-nums text-[#1c1e21] font-medium">
+                    {formatMoney(paySubtotal, currency)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[#65676b]">
+                  <span>GST (18%)</span>
+                  <span className="tabular-nums text-[#1c1e21] font-medium">
+                    {formatMoney(payTax, currency)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-[#dcdfe5] text-[#1c1e21] font-semibold">
+                  <span>Total Paid</span>
+                  <span className="tabular-nums">
+                    {formatMoney(parsedPayAmount, currency)}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={parsedPayAmount <= 0}
+                className="w-full h-11 rounded-lg bg-[#1877f2] hover:bg-[#166fe5] disabled:opacity-50 text-white font-semibold text-[14px]"
+              >
+                Pay {formatMoney(parsedPayAmount, currency)} on {shortPayDate}
+              </button>
+            </form>
+          );
+        })()}
       </BottomSheet>
     </div>
   );

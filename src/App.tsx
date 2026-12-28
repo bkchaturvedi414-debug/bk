@@ -398,6 +398,8 @@ export default function App() {
       }}
       onOpenBilling={() => navigateTo({ name: 'billing', accountId: store.currentAccount.id })}
       onAddFunds={store.addFunds}
+      autoSettleLabel={store.getAccountAutoSettleLabel(store.currentAccount.id)}
+      onPayRemainingBalance={store.payRemainingBalance}
       onRefresh={() => {
         void store.refreshData();
       }}
@@ -578,13 +580,11 @@ export default function App() {
       return (
         <BillingScreen
           account={targetAcc}
-          autoSettleLabel={store.getAccountAutoSettleLabel(targetAcc.id)}
           onBack={goBack}
           onOpenPaymentActivity={() =>
             navigateTo({ name: 'payment_activity', accountId: targetAcc.id })
           }
           onAddFunds={store.addFunds}
-          onPayRemainingBalance={store.payRemainingBalance}
           onAddPaymentMethod={store.addPaymentMethod}
           onRemovePaymentMethod={store.removePaymentMethod}
           onDismissTaxBanner={store.dismissTaxBanner}
