@@ -359,10 +359,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             className="flex flex-col items-start min-w-0 text-left py-[0.0625rem] rounded-[6px] active:bg-black/5 px-[0.1875rem] -ml-[0.0625rem] transition-colors"
           >
             <div className="flex items-center gap-[0.5625rem] max-w-full">
-              <span className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] truncate leading-[1.15]">
+              <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] truncate leading-[1.15]">
                 {account.name}
               </span>
-              <svg viewBox="0 0 10 6.5" fill="#14191f" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
+              <svg viewBox="0 0 10 6.5" fill="#1c2b33" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
                 <path d="M0 0h10L5 6.5z" />
               </svg>
             </div>
@@ -505,13 +505,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               {/* Out-of-Funds Warning Banner matching Meta Ads Manager screenshot */}
               {/* Account overview Header Row */}
               <div className="pt-[0.25rem] pb-[0.125rem] flex items-center justify-between">
-                <h2 className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] leading-[1.15]">
+                <h2 className="text-[1.375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] leading-[1.15]">
                   Account overview
                 </h2>
                 <button
                   type="button"
                   onClick={() => setOverviewHidden((v) => !v)}
-                  className="flex items-center gap-[0.375rem] text-[0.9375rem] font-medium text-[#14191f] px-[0.25rem] py-[0.125rem] rounded-[6px] active:bg-black/5"
+                  className="flex items-center gap-[0.375rem] text-[0.9375rem] font-medium text-[#1c2b33] px-[0.25rem] py-[0.125rem] rounded-[6px] active:bg-black/5"
                 >
                   <span>{overviewHidden ? 'Show' : 'Hide'}</span>
                   <svg
@@ -570,7 +570,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       <div className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
                         Total amount spent
                       </div>
-                      <div className="text-[1.3125rem] font-bold text-[#14191f] tabular-nums mt-[0.75rem] leading-[1.1] truncate">
+                      <div className="text-[1.3125rem] font-semibold text-[#1c2b33] tabular-nums mt-[0.75rem] leading-[1.1] tracking-[-0.015em] truncate">
                         {formatMoney(totalAmountSpent, currency, { spaceAfterSymbol: true })}
                       </div>
                     </div>
@@ -582,7 +582,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     >
                       <div className="flex items-center justify-between text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
                         <span className="truncate">Spending limit</span>
-                        <ChevronRight className="w-[1rem] h-[1rem] text-[#14191f] stroke-[2.2] shrink-0" />
+                        <ChevronRight className="w-[1rem] h-[1rem] text-[#1c2b33] stroke-[2.1] shrink-0" />
                       </div>
                       {isOutOfFunds ? (
                         <div className="text-[0.875rem] font-semibold text-[#a31621] leading-[1.3] mt-[0.5rem]">
@@ -590,8 +590,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         </div>
                       ) : (
                         <div
-                          className={`text-[0.875rem] font-bold tabular-nums leading-[1.25] mt-[0.5rem] truncate ${
-                            account.availableFunds < 2000 ? 'text-[#a31621]' : 'text-[#14191f]'
+                          className={`text-[0.875rem] font-semibold tabular-nums leading-[1.25] mt-[0.5rem] truncate ${
+                            account.availableFunds < 2000 ? 'text-[#a31621]' : 'text-[#1c2b33]'
                           }`}
                         >
                           {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
@@ -641,7 +641,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           />
                         </svg>
                         <div className="flex items-baseline gap-[0.375rem] min-w-0">
-                          <span className="text-[1.4375rem] font-bold text-[#14191f] tabular-nums leading-none">
+                          <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tabular-nums leading-none tracking-[-0.02em]">
                             {account.opportunityScore}
                           </span>
                           <span className="text-[0.875rem] text-[#5e6a73]">points</span>
@@ -649,7 +649,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       </div>
 
                       <div className="flex items-baseline gap-[0.375rem] shrink-0">
-                        <span className="text-[1.4375rem] font-bold text-[#14191f] tabular-nums leading-none">
+                        <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tabular-nums leading-none tracking-[-0.02em]">
                           {account.recommendationsCount}
                         </span>
                         <span className="text-[0.875rem] text-[#5e6a73] whitespace-nowrap">recommendations</span>
@@ -661,7 +661,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               {/* Campaigns Section Header Row */}
               <div className="pt-[0.375rem] pb-0 flex items-center justify-between">
-                <h2 className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] leading-[1.15]">
+                <h2 className="text-[1.375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] leading-[1.15]">
                   Campaigns
                 </h2>
                 <div className="flex items-center gap-[0.75rem] -mr-[0.25rem]">
@@ -852,7 +852,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         className="w-full grid grid-cols-[0.92fr_1.04fr_1.04fr] text-left"
                       >
                         <div className="pr-[0.5rem] border-r border-[#dce2e6] min-w-0">
-                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
                             {snap.results}
                           </div>
                           <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem]">
@@ -861,7 +861,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         </div>
 
                         <div className="px-[0.75rem] border-r border-[#dce2e6] min-w-0">
-                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
                             {snap.results > 0
                               ? formatMoney(cpr, currency)
                               : `${getCurrencySymbol(currency)}0.00`}
@@ -872,7 +872,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         </div>
 
                         <div className="pl-[0.75rem] min-w-0">
-                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
                             {formatMoney(snap.amountSpent, currency)}
                           </div>
                           <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>

@@ -876,17 +876,17 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
     : {
         backgroundColor: '#eef4fe',
         backgroundImage:
-          'radial-gradient(ellipse 52% 46% at 0% 14%, #fef7f4 0%, rgba(254, 247, 244, 0) 72%), radial-gradient(ellipse 46% 36% at 0% 56%, #fcf5f6 0%, rgba(252, 245, 246, 0) 72%), radial-gradient(ellipse 48% 36% at 0% 88%, #f3f3fa 0%, rgba(243, 243, 250, 0) 72%), radial-gradient(ellipse 58% 42% at 100% 12%, #f0f7ff 0%, rgba(240, 247, 255, 0) 72%), radial-gradient(ellipse 52% 38% at 100% 58%, #edf7fc 0%, rgba(237, 247, 252, 0) 74%), radial-gradient(ellipse 56% 42% at 100% 86%, #edfaf5 0%, rgba(237, 250, 245, 0) 74%), linear-gradient(180deg, #eff4fe 0%, #eef4fe 24%, #ebf2fc 48%, #ecf4fd 68%, #e5edf3 84%, #eef6f7 100%)',
+          'radial-gradient(ellipse 68% 44% at 0% 100%, #f3f3fa 0%, rgba(243, 243, 250, 0) 72%), radial-gradient(ellipse 68% 44% at 100% 94%, #edfaf5 0%, rgba(237, 250, 245, 0) 72%), radial-gradient(ellipse 52% 28% at 0% 54%, rgba(252, 246, 246, 0.72) 0%, rgba(252, 246, 246, 0) 74%), linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(236, 244, 253, 0) 38%, rgba(229, 237, 243, 0.35) 100%), linear-gradient(90deg, #fef8f3 0%, #faf3f9 17%, #f2f2fc 33%, #eff4fe 50%, #edf6fe 67%, #eef7fe 84%, #f0f8ff 100%)',
       };
 
   return (
     <div
       className={`h-[100dvh] w-full flex justify-center overflow-hidden ${
-        isDarkTheme ? 'bg-[#1a2831] sm:bg-[#131d24]' : 'bg-[#eef4fe] sm:bg-[#dce6f0]'
+        isDarkTheme ? 'bg-[#1a2831] sm:bg-[#131d24]' : 'bg-[#eef4fe] sm:bg-[#dde5ee]'
       }`}
     >
       <div
-        className={`relative w-full h-[100dvh] sm:max-w-[416px] flex flex-col overflow-hidden sm:shadow-[0_10px_36px_rgba(16,24,40,0.12)] ${
+        className={`relative w-full h-[100dvh] sm:max-w-[416px] flex flex-col overflow-hidden sm:shadow-[0_10px_36px_rgba(28,43,51,0.12)] ${
           isDarkTheme ? 'bg-[#1a2831]' : 'bg-[#eef4fe]'
         }`}
         style={lightCanvasStyle}
