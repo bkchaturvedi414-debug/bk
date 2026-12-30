@@ -424,7 +424,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               type="button"
               onClick={() => setSortSheetOpen(true)}
               aria-label="Sort and filter campaigns"
-              className={`h-[2.625rem] w-[2.75rem] shrink-0 rounded-[8px] flex items-center justify-center border transition-colors ${
+              className={`h-[2.625rem] w-[2.75rem] shrink-0 rounded-[3px] flex items-center justify-center border transition-colors ${
                 sortField !== 'default'
                   ? 'bg-[#e1edf7] border-[#cde0f0] text-[#0a78be]'
                   : 'bg-[#f8f9fb] border-[#e2e7ee] text-[#14191f] shadow-[0_1px_2px_rgba(16,40,60,0.04)] active:bg-[#eef2f6]'
@@ -440,7 +440,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => setDateSheetOpen(true)}
-              className="h-[2.625rem] min-w-[7rem] px-[1.125rem] rounded-[8px] bg-[#e1edf7] border border-[#d6e6f3] text-[#0a78be] text-[1rem] font-semibold flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 active:bg-[#d2e4f3] transition-colors"
+              className="h-[2.625rem] min-w-[7rem] px-[1.125rem] rounded-[3px] bg-[#e1edf7] border border-[#d6e6f3] text-[#0a78be] text-[1rem] font-semibold flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 active:bg-[#d2e4f3] transition-colors"
             >
               <span>{selectedDateOption.label}</span>
               <svg viewBox="0 0 10 6.5" fill="currentColor" aria-hidden="true" className="w-[0.5625rem] h-[0.375rem] shrink-0">
@@ -451,7 +451,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => setStatusSheetOpen(true)}
-              className={`h-[2.625rem] min-w-[6.75rem] px-[1.125rem] rounded-[8px] text-[1rem] font-medium flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 border transition-colors ${
+              className={`h-[2.625rem] min-w-[6.75rem] px-[1.125rem] rounded-[3px] text-[1rem] font-medium flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 border transition-colors ${
                 statusFilter !== 'all'
                   ? 'bg-[#e1edf7] border-[#d6e6f3] text-[#0a78be] font-semibold active:bg-[#d2e4f3]'
                   : 'bg-[#f8f9fb] border-[#e2e7ee] text-[#14191f] shadow-[0_1px_2px_rgba(16,40,60,0.04)] active:bg-[#eef2f6]'
@@ -531,7 +531,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                 <>
                   {/* Out-of-Funds Warning Banner matching Meta Ads Manager */}
                   {isOutOfFunds && (
-                    <div className="bg-white rounded-[12px] px-[1.125rem] py-[1.0625rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
+                    <div className="bg-white rounded-[4px] px-[1.125rem] py-[1.0625rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
                       <div className="flex flex-col items-start">
                         <div className="mb-[0.625rem]">
                           <AlertTriangle className="w-[1.25rem] h-[1.25rem] fill-[#e5484d] text-[#e5484d] stroke-white stroke-[1.6]" />
@@ -556,7 +556,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                               onOpenBilling();
                             }
                           }}
-                          className="mt-[0.875rem] w-full h-[2.625rem] rounded-[8px] bg-[#1877f2] hover:bg-[#166fe5] active:bg-[#1464d6] text-white text-[0.9375rem] font-semibold transition-colors"
+                          className="mt-[0.875rem] w-full h-[2.625rem] rounded-[4px] bg-[#1877f2] hover:bg-[#166fe5] active:bg-[#1464d6] text-white text-[0.9375rem] font-semibold transition-colors"
                         >
                           Add funds
                         </button>
@@ -565,7 +565,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   )}
 
                   {/* Summary Card 1: Total amount spent + Spending limit */}
-                  <div className="bg-white rounded-[12px] px-[1.125rem] py-[1.125rem] min-h-[6.875rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] grid grid-cols-[1fr_1.12fr] gap-[0.625rem] items-start">
+                  <div className="bg-white rounded-[4px] px-[1.125rem] py-[1.125rem] min-h-[6.875rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] grid grid-cols-[1fr_1.12fr] gap-[0.625rem] items-start">
                     <div className="min-w-0 flex flex-col justify-start">
                       <div className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
                         Total amount spent
@@ -607,7 +607,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       setIsScrolled(false);
                       onChangeTab('opportunity');
                     }}
-                    className="w-full bg-white rounded-[12px] px-[1.125rem] py-[1rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] text-left"
+                    className="w-full bg-white rounded-[4px] px-[1.125rem] py-[1rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] text-left"
                   >
                     <div className="flex items-center justify-between mb-[0.75rem]">
                       <span className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">Opportunity score</span>
@@ -741,7 +741,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               {/* Campaign Cards */}
               {visibleCampaigns.length === 0 ? (
-                <div className="bg-white rounded-[12px] p-[1.5rem] text-center shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
+                <div className="bg-white rounded-[4px] p-[1.5rem] text-center shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
                   <p className="text-[0.9375rem] font-medium text-[#111214] mb-[0.25rem]">
                     {allAccountCampaignsCount === 0 ? 'No campaigns in this account' : 'No matching campaigns'}
                   </p>
@@ -785,7 +785,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   return (
                     <div
                       key={campaign.id}
-                      className={`bg-white rounded-[12px] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] transition-colors ${
+                      className={`bg-white rounded-[4px] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] transition-colors ${
                         compactView ? 'px-[1rem] py-[0.75rem]' : 'px-[1.125rem] pt-[1.125rem] pb-[1.0625rem]'
                       }`}
                     >
@@ -797,7 +797,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           className="flex items-center gap-[0.75rem] min-w-0 flex-1 text-left"
                         >
                           <div className="relative w-[2.875rem] h-[2.875rem] shrink-0">
-                            <div className="w-[2.875rem] h-[2.875rem] rounded-[8px] overflow-hidden border border-black/[0.06]">
+                            <div className="w-[2.875rem] h-[2.875rem] rounded-[5px] overflow-hidden border border-black/[0.06]">
                               <AdCreativeVisual creative={campaign.creative} size="thumb" />
                             </div>
                             <span
