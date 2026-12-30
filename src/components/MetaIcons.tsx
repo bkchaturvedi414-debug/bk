@@ -69,9 +69,9 @@ export const FloatingSwirlButton: React.FC<{
       background: 'radial-gradient(circle at 50% 45%, #ffffff 0%, #fafcff 78%, #f1f5fa 100%)',
       boxShadow: '0 6px 18px rgba(18, 38, 63, 0.14), 0 2px 6px rgba(18, 38, 63, 0.08)',
     }}
-    className={`absolute ${positionClass} w-[58px] h-[58px] rounded-full border border-[#e3eaf0] flex items-center justify-center active:scale-95 transition-transform z-20`}
+    className={`absolute ${positionClass} w-[55px] h-[55px] rounded-full border border-[#e3eaf0] flex items-center justify-center active:scale-95 transition-transform z-20`}
   >
-    <MetaSwirlLogo size={38} animate={false} />
+    <MetaSwirlLogo size={35} animate={false} />
   </button>
 );
 
