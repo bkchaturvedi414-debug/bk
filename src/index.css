@@ -18,14 +18,14 @@
     padding: 0;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     font-optical-sizing: auto;
-    font-feature-settings: "cv05" 1;
-    letter-spacing: -0.006em;
+    font-feature-settings: "lnum" 1;
+    letter-spacing: -0.002em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     background-color: #eef4fe;
-    color: #1c2b33;
+    color: #141d24;
   }
 
   button, input, select, textarea {
@@ -36,7 +36,7 @@
 }
 
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .no-scrollbar {

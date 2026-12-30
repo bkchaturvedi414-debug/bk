@@ -3,9 +3,9 @@ import React, { useId } from 'react';
 const SWIRL_PETALS = Array.from({ length: 7 }, (_, k) => {
   const thetaDeg = -90 + k * (360 / 7);
   const thetaRad = (thetaDeg * Math.PI) / 180;
-  const cx = Number((12 + 7.55 * Math.cos(thetaRad)).toFixed(3));
-  const cy = Number((12 + 7.55 * Math.sin(thetaRad)).toFixed(3));
-  const rot = Number((55 + k * (360 / 7)).toFixed(2));
+  const cx = Number((12 + 7.57 * Math.cos(thetaRad)).toFixed(3));
+  const cy = Number((12 + 7.57 * Math.sin(thetaRad)).toFixed(3));
+  const rot = Number((54.4 + k * (360 / 7)).toFixed(2));
   return { cx, cy, rot };
 });
 
@@ -21,9 +21,6 @@ export const MetaSwirlLogo: React.FC<{ size?: number; animate?: boolean }> = ({
       height={size}
       viewBox="0 0 24 24"
       aria-hidden="true"
-      style={{
-        filter: 'drop-shadow(0 0 0.4px rgba(108, 70, 255, 0.14))',
-      }}
     >
       <defs>
         <linearGradient
@@ -49,8 +46,8 @@ export const MetaSwirlLogo: React.FC<{ size?: number; animate?: boolean }> = ({
             key={idx}
             cx={p.cx}
             cy={p.cy}
-            rx={3.55}
-            ry={2.38}
+            rx={3.57}
+            ry={2.28}
             transform={`rotate(${p.rot} ${p.cx} ${p.cy})`}
           />
         ))}

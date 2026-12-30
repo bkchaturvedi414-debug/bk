@@ -359,14 +359,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             className="flex flex-col items-start min-w-0 text-left py-[0.0625rem] rounded-[6px] active:bg-black/5 px-[0.1875rem] -ml-[0.0625rem] transition-colors"
           >
             <div className="flex items-center gap-[0.5625rem] max-w-full">
-              <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] truncate leading-[1.15]">
+              <span className="text-[1.4375rem] font-semibold text-[#141d24] tracking-[-0.015em] truncate leading-[1.15]">
                 {account.name}
               </span>
-              <svg viewBox="0 0 10 6.5" fill="#1c2b33" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
+              <svg viewBox="0 0 10 6.5" fill="#141d24" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
                 <path d="M0 0h10L5 6.5z" />
               </svg>
             </div>
-            <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#5e6a73] leading-[1.2] mt-[0.1875rem]">
+            <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#5c6870] leading-[1.2] mt-[0.1875rem]">
               <span
                 className={`w-[0.4375rem] h-[0.4375rem] rounded-full shrink-0 ${
                   isOutOfFunds
@@ -505,13 +505,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               {/* Out-of-Funds Warning Banner matching Meta Ads Manager screenshot */}
               {/* Account overview Header Row */}
               <div className="pt-[0.25rem] pb-[0.125rem] flex items-center justify-between">
-                <h2 className="text-[1.375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] leading-[1.15]">
+                <h2 className="text-[1.375rem] font-semibold text-[#141d24] tracking-[-0.015em] leading-[1.15]">
                   Account overview
                 </h2>
                 <button
                   type="button"
                   onClick={() => setOverviewHidden((v) => !v)}
-                  className="flex items-center gap-[0.375rem] text-[0.9375rem] font-medium text-[#1c2b33] px-[0.25rem] py-[0.125rem] rounded-[6px] active:bg-black/5"
+                  className="flex items-center gap-[0.375rem] text-[0.9375rem] font-medium text-[#141d24] px-[0.25rem] py-[0.125rem] rounded-[6px] active:bg-black/5"
                 >
                   <span>{overviewHidden ? 'Show' : 'Hide'}</span>
                   <svg
@@ -567,10 +567,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   {/* Summary Card 1: Total amount spent + Spending limit */}
                   <div className="bg-white rounded-[4px] px-[1.125rem] py-[1.125rem] min-h-[6.875rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] grid grid-cols-[1fr_1.12fr] gap-[0.625rem] items-start">
                     <div className="min-w-0 flex flex-col justify-start">
-                      <div className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
+                      <div className="text-[0.875rem] text-[#5c6870] font-normal leading-[1.2]">
                         Total amount spent
                       </div>
-                      <div className="text-[1.3125rem] font-semibold text-[#1c2b33] tabular-nums mt-[0.75rem] leading-[1.1] tracking-[-0.015em] truncate">
+                      <div className="text-[1.375rem] font-semibold text-[#141d24] tabular-nums mt-[0.7rem] leading-[1.1] tracking-[0em] truncate">
                         {formatMoney(totalAmountSpent, currency, { spaceAfterSymbol: true })}
                       </div>
                     </div>
@@ -580,9 +580,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                       onClick={onOpenBilling}
                       className="min-w-0 text-left group flex flex-col justify-start"
                     >
-                      <div className="flex items-center justify-between text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
+                      <div className="flex items-center justify-between text-[0.875rem] text-[#5c6870] font-normal leading-[1.2]">
                         <span className="truncate">Spending limit</span>
-                        <ChevronRight className="w-[1rem] h-[1rem] text-[#1c2b33] stroke-[2.1] shrink-0" />
+                        <ChevronRight className="w-[1rem] h-[1rem] text-[#141d24] stroke-[2.1] shrink-0" />
                       </div>
                       {isOutOfFunds ? (
                         <div className="text-[0.875rem] font-semibold text-[#a31621] leading-[1.3] mt-[0.5rem]">
@@ -590,8 +590,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         </div>
                       ) : (
                         <div
-                          className={`text-[0.875rem] font-semibold tabular-nums leading-[1.25] mt-[0.5rem] truncate ${
-                            account.availableFunds < 2000 ? 'text-[#a31621]' : 'text-[#1c2b33]'
+                          className={`text-[0.875rem] font-semibold tabular-nums leading-[1.25] mt-[0.5rem] tracking-[0em] truncate ${
+                            account.availableFunds < 2000 ? 'text-[#a31621]' : 'text-[#141d24]'
                           }`}
                         >
                           {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
@@ -610,8 +610,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     className="w-full bg-white rounded-[4px] px-[1.125rem] py-[1rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] text-left"
                   >
                     <div className="flex items-center justify-between mb-[0.75rem]">
-                      <span className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">Opportunity score</span>
-                      <ChevronRight className="w-[1rem] h-[1rem] text-[#14191f] stroke-[2.2] shrink-0" />
+                      <span className="text-[0.875rem] text-[#5c6870] font-normal leading-[1.2]">Opportunity score</span>
+                      <ChevronRight className="w-[1rem] h-[1rem] text-[#141d24] stroke-[2.2] shrink-0" />
                     </div>
                     <div className="flex items-center justify-between gap-[0.75rem]">
                       <div className="flex items-center gap-[0.6875rem] min-w-0">
@@ -641,18 +641,18 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           />
                         </svg>
                         <div className="flex items-baseline gap-[0.375rem] min-w-0">
-                          <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tabular-nums leading-none tracking-[-0.02em]">
+                          <span className="text-[1.4375rem] font-semibold text-[#141d24] tabular-nums leading-none tracking-[-0.005em]">
                             {account.opportunityScore}
                           </span>
-                          <span className="text-[0.875rem] text-[#5e6a73]">points</span>
+                          <span className="text-[0.875rem] text-[#5c6870]">points</span>
                         </div>
                       </div>
 
                       <div className="flex items-baseline gap-[0.375rem] shrink-0">
-                        <span className="text-[1.4375rem] font-semibold text-[#1c2b33] tabular-nums leading-none tracking-[-0.02em]">
+                        <span className="text-[1.4375rem] font-semibold text-[#141d24] tabular-nums leading-none tracking-[-0.005em]">
                           {account.recommendationsCount}
                         </span>
-                        <span className="text-[0.875rem] text-[#5e6a73] whitespace-nowrap">recommendations</span>
+                        <span className="text-[0.875rem] text-[#5c6870] whitespace-nowrap">recommendations</span>
                       </div>
                     </div>
                   </button>
@@ -661,7 +661,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               {/* Campaigns Section Header Row */}
               <div className="pt-[0.375rem] pb-0 flex items-center justify-between">
-                <h2 className="text-[1.375rem] font-semibold text-[#1c2b33] tracking-[-0.025em] leading-[1.15]">
+                <h2 className="text-[1.375rem] font-semibold text-[#141d24] tracking-[-0.015em] leading-[1.15]">
                   Campaigns
                 </h2>
                 <div className="flex items-center gap-[0.75rem] -mr-[0.25rem]">
@@ -679,7 +679,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     }}
                     aria-label="Search campaigns"
                     className={`w-[1.875rem] h-[1.75rem] rounded-full flex items-center justify-center transition-colors ${
-                      searchOpen ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#111214] hover:bg-black/5'
+                      searchOpen ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#141d24] hover:bg-black/5'
                     }`}
                   >
                     <Search className="w-[1.3125rem] h-[1.3125rem] stroke-[1.85]" />
@@ -689,7 +689,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     onClick={() => setCompactView((v) => !v)}
                     aria-label="Toggle campaign layout"
                     className={`w-[1.875rem] h-[1.75rem] rounded-full flex items-center justify-center transition-colors ${
-                      compactView ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#111214] hover:bg-black/5'
+                      compactView ? 'bg-[#e4f3fe] text-[#0f64be]' : 'text-[#141d24] hover:bg-black/5'
                     }`}
                   >
                     {compactView ? (
@@ -716,21 +716,21 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               {searchOpen && (
                 <div className="h-[2.375rem] rounded-[1.5px] bg-white border border-[#d8dadf] px-[0.75rem] flex items-center gap-[0.5rem] shadow-[0_1px_2px_rgba(0,0,0,0.06)] animate-[fadeIn_160ms_ease-out]">
-                  <Search className="w-[1rem] h-[1rem] text-[#6d7075] shrink-0" />
+                  <Search className="w-[1rem] h-[1rem] text-[#5c6870] shrink-0" />
                   <input
                     ref={searchInputRef}
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search campaigns by name or ad..."
-                    className="w-full text-[0.875rem] text-[#111214] placeholder:text-[#8a8d91] focus:outline-none bg-transparent"
+                    className="w-full text-[0.875rem] text-[#141d24] placeholder:text-[#8a8d91] focus:outline-none bg-transparent"
                     autoFocus
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      className="text-[#6d7075]"
+                      className="text-[#5c6870]"
                       aria-label="Clear campaign search"
                     >
                       <X className="w-[1rem] h-[1rem]" />
@@ -742,10 +742,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               {/* Campaign Cards */}
               {visibleCampaigns.length === 0 ? (
                 <div className="bg-white rounded-[4px] p-[1.5rem] text-center shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
-                  <p className="text-[0.9375rem] font-medium text-[#111214] mb-[0.25rem]">
+                  <p className="text-[0.9375rem] font-medium text-[#141d24] mb-[0.25rem]">
                     {allAccountCampaignsCount === 0 ? 'No campaigns in this account' : 'No matching campaigns'}
                   </p>
-                  <p className="text-[0.8125rem] text-[#6d7075] mb-[1rem]">
+                  <p className="text-[0.8125rem] text-[#5c6870] mb-[1rem]">
                     {allAccountCampaignsCount === 0
                       ? 'Create your first campaign using the green + button above.'
                       : 'Try clearing your search or Status filter.'}
@@ -808,27 +808,27 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           </div>
 
                           <div className="min-w-0 flex-1">
-                            <div className="text-[1.0625rem] font-medium text-[#14191f] truncate leading-[1.25]">
+                            <div className="text-[1.0625rem] font-medium text-[#141d24] truncate leading-[1.25] tracking-[0em]">
                               {campaign.name}
                             </div>
                             <div className="flex items-center gap-[0.3125rem] text-[0.84375rem] leading-[1.25] mt-[0.1875rem]">
                               {isActive && isOutOfFunds ? (
                                 <>
-                                  <span className="font-normal text-[#5e6a73]">Not delivering</span>
-                                  <span className="text-[#5e6a73]">•</span>
-                                  <span className="text-[#5e6a73] truncate">{campaign.objective}</span>
+                                  <span className="font-normal text-[#5c6870]">Not delivering</span>
+                                  <span className="text-[#5c6870]">•</span>
+                                  <span className="text-[#5c6870] truncate">{campaign.objective}</span>
                                 </>
                               ) : (
                                 <>
                                   <span
                                     className={`font-medium ${
-                                      isActive ? 'text-[#006b4e]' : 'text-[#5e6a73]'
+                                      isActive ? 'text-[#006b4e]' : 'text-[#5c6870]'
                                     }`}
                                   >
                                     {campaign.status}
                                   </span>
-                                  <span className="text-[#5e6a73]">•</span>
-                                  <span className="text-[#5e6a73] truncate">{campaign.objective}</span>
+                                  <span className="text-[#5c6870]">•</span>
+                                  <span className="text-[#5c6870] truncate">{campaign.objective}</span>
                                 </>
                               )}
                             </div>
@@ -852,30 +852,30 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         className="w-full grid grid-cols-[0.92fr_1.04fr_1.04fr] text-left"
                       >
                         <div className="pr-[0.5rem] border-r border-[#dce2e6] min-w-0">
-                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#141d24] tabular-nums leading-[1.2] tracking-[0em] whitespace-nowrap">
                             {snap.results}
                           </div>
-                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem]">
+                          <div className="text-[0.84375rem] text-[#5c6870] leading-[1.28] mt-[0.25rem]">
                             {campaign.resultLabel}
                           </div>
                         </div>
 
                         <div className="px-[0.75rem] border-r border-[#dce2e6] min-w-0">
-                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#141d24] tabular-nums leading-[1.2] tracking-[0em] whitespace-nowrap">
                             {snap.results > 0
                               ? formatMoney(cpr, currency)
                               : `${getCurrencySymbol(currency)}0.00`}
                           </div>
-                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
+                          <div className="text-[0.84375rem] text-[#5c6870] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
                             Cost per result
                           </div>
                         </div>
 
                         <div className="pl-[0.75rem] min-w-0">
-                          <div className="text-[1.0625rem] font-semibold text-[#1c2b33] tabular-nums leading-[1.2] tracking-[-0.01em] whitespace-nowrap">
+                          <div className="text-[1.0625rem] font-semibold text-[#141d24] tabular-nums leading-[1.2] tracking-[0em] whitespace-nowrap">
                             {formatMoney(snap.amountSpent, currency)}
                           </div>
-                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>
+                          <div className="text-[0.84375rem] text-[#5c6870] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>
                         </div>
                       </button>
                     </div>
