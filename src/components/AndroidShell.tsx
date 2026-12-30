@@ -874,20 +874,20 @@ export const AndroidShell: React.FC<AndroidShellProps> = ({
   const lightCanvasStyle: React.CSSProperties | undefined = isDarkTheme
     ? undefined
     : {
-        backgroundColor: '#e9edf5',
+        backgroundColor: '#eef4fe',
         backgroundImage:
-          'radial-gradient(ellipse 58% 36% at 0% 10%, #f5e1ed 0%, rgba(245, 225, 237, 0) 76%), radial-gradient(ellipse 52% 32% at 5% 28%, #f2e3ee 0%, rgba(242, 227, 238, 0) 74%), radial-gradient(ellipse 54% 34% at 48% 12%, #ebe4f6 0%, rgba(235, 228, 246, 0) 74%), radial-gradient(ellipse 62% 44% at 100% 14%, #dfe8fb 0%, rgba(223, 232, 251, 0) 76%), radial-gradient(ellipse 54% 38% at 96% 36%, #e1e9ff 0%, rgba(225, 233, 255, 0) 74%), radial-gradient(ellipse 60% 34% at 15% 88%, #efe9f2 0%, rgba(239, 233, 242, 0) 74%), linear-gradient(180deg, #ede4f4 0%, #e7e5f7 28%, #e8ebf7 46%, #e9edf5 66%, #eeebf4 100%)',
+          'radial-gradient(ellipse 52% 46% at 0% 14%, #fef7f4 0%, rgba(254, 247, 244, 0) 72%), radial-gradient(ellipse 46% 36% at 0% 56%, #fcf5f6 0%, rgba(252, 245, 246, 0) 72%), radial-gradient(ellipse 48% 36% at 0% 88%, #f3f3fa 0%, rgba(243, 243, 250, 0) 72%), radial-gradient(ellipse 58% 42% at 100% 12%, #f0f7ff 0%, rgba(240, 247, 255, 0) 72%), radial-gradient(ellipse 52% 38% at 100% 58%, #edf7fc 0%, rgba(237, 247, 252, 0) 74%), radial-gradient(ellipse 56% 42% at 100% 86%, #edfaf5 0%, rgba(237, 250, 245, 0) 74%), linear-gradient(180deg, #eff4fe 0%, #eef4fe 24%, #ebf2fc 48%, #ecf4fd 68%, #e5edf3 84%, #eef6f7 100%)',
       };
 
   return (
     <div
       className={`h-[100dvh] w-full flex justify-center overflow-hidden ${
-        isDarkTheme ? 'bg-[#1a2831] sm:bg-[#131d24]' : 'bg-[#e9edf5] sm:bg-[#dce1ec]'
+        isDarkTheme ? 'bg-[#1a2831] sm:bg-[#131d24]' : 'bg-[#eef4fe] sm:bg-[#dce6f0]'
       }`}
     >
       <div
         className={`relative w-full h-[100dvh] sm:max-w-[416px] flex flex-col overflow-hidden sm:shadow-[0_10px_36px_rgba(16,24,40,0.12)] ${
-          isDarkTheme ? 'bg-[#1a2831]' : 'bg-[#e9edf5]'
+          isDarkTheme ? 'bg-[#1a2831]' : 'bg-[#eef4fe]'
         }`}
         style={lightCanvasStyle}
       >

@@ -254,6 +254,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [compactView, setCompactView] = useState(false);
+  const [overviewHidden, setOverviewHidden] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
 
   const [pullDistance, setPullDistance] = useState(0);
@@ -337,9 +338,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-transparent">
-      {/* Top App Bar matching classic Android Meta Ads Manager */}
-      <header className="shrink-0 px-[0.9375rem] pt-[0.5rem] pb-[0.75rem] flex items-center justify-between gap-[0.5rem]">
-        <div className="flex items-center gap-[0.625rem] min-w-0">
+      {/* Top App Bar matching Meta Ads Manager screenshot */}
+      <header className="shrink-0 px-[1rem] pt-[0.5625rem] pb-[0.75rem] flex items-center justify-between gap-[0.5rem]">
+        <div className="flex items-center gap-[0.6875rem] min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -347,35 +348,35 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               onChangeTab('settings');
             }}
             aria-label="Workspace and API settings"
-            className="w-[2.625rem] h-[2.625rem] shrink-0 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.10)] flex items-center justify-center text-[#111214] active:bg-black/5 transition-colors"
+            className="w-[2.875rem] h-[2.875rem] shrink-0 rounded-full bg-white border border-black/[0.04] shadow-[0_1px_4px_rgba(20,40,60,0.06)] flex items-center justify-center text-[#14191f] active:bg-black/5 transition-colors"
           >
-            <Settings className="w-[1.25rem] h-[1.25rem] stroke-[1.9]" />
+            <Settings className="w-[1.3125rem] h-[1.3125rem] stroke-[1.9]" />
           </button>
 
           <button
             type="button"
             onClick={onOpenSelectAccount}
-            className="flex flex-col items-start min-w-0 text-left py-[0.0625rem] rounded-[2px] active:bg-black/10 px-[0.1875rem] -ml-[0.0625rem] transition-colors"
+            className="flex flex-col items-start min-w-0 text-left py-[0.0625rem] rounded-[6px] active:bg-black/5 px-[0.1875rem] -ml-[0.0625rem] transition-colors"
           >
             <div className="flex items-center gap-[0.5625rem] max-w-full">
-              <span className="text-[1.4375rem] font-bold text-[#111214] tracking-[-0.015em] truncate leading-[1.15]">
+              <span className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] truncate leading-[1.15]">
                 {account.name}
               </span>
-              <svg viewBox="0 0 10 6.5" fill="#111214" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
+              <svg viewBox="0 0 10 6.5" fill="#14191f" aria-hidden="true" className="w-[0.625rem] h-[0.4375rem] shrink-0 mt-[0.125rem]">
                 <path d="M0 0h10L5 6.5z" />
               </svg>
             </div>
-            <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#6d7075] leading-[1.2] mt-[0.1875rem]">
+            <div className="flex items-center gap-[0.375rem] text-[0.8125rem] text-[#5e6a73] leading-[1.2] mt-[0.1875rem]">
               <span
                 className={`w-[0.4375rem] h-[0.4375rem] rounded-full shrink-0 ${
                   isOutOfFunds
-                    ? 'bg-[#d93025]'
+                    ? 'bg-[#c92a2a]'
                     : activeCampaignsCount > 0
-                      ? 'bg-[#1e8e4e]'
-                      : 'bg-[#8a8d91]'
+                      ? 'bg-[#00865c]'
+                      : 'bg-[#8a949c]'
                 }`}
               />
-              <span className="truncate tabular-nums">
+              <span className="truncate tabular-nums font-normal">
                 {isOutOfFunds
                   ? 'Spend limit reached'
                   : `${activeCampaignsCount} active ${activeCampaignsCount === 1 ? 'campaign' : 'campaigns'}`}
@@ -384,16 +385,16 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-[0.6875rem] shrink-0">
+        <div className="flex items-center gap-[0.625rem] shrink-0">
           <button
             type="button"
             onClick={() => setNotifSheetOpen(true)}
             aria-label="Notifications"
-            className="relative w-[2.375rem] h-[2.375rem] rounded-full hover:bg-black/5 flex items-center justify-center text-[#111214]"
+            className="relative w-[2.5rem] h-[2.5rem] rounded-full hover:bg-black/5 flex items-center justify-center text-[#14191f]"
           >
-            <Bell className="w-[1.4375rem] h-[1.4375rem] stroke-[1.85]" />
+            <Bell className="w-[1.5rem] h-[1.5rem] stroke-[1.9]" />
             {unreadNotificationsCount > 0 && (
-              <span className="absolute top-[0.0625rem] -right-[0.0625rem] min-w-[1.1875rem] h-[1rem] px-[0.25rem] rounded-full bg-[#d93025] text-white text-[0.625rem] font-bold flex items-center justify-center tabular-nums leading-none">
+              <span className="absolute top-[0.0625rem] -right-[0.0625rem] min-w-[1.25rem] h-[1.125rem] px-[0.25rem] rounded-full bg-[#d91a2a] text-white text-[0.6875rem] font-bold flex items-center justify-center tabular-nums leading-none">
                 {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
               </span>
             )}
@@ -403,9 +404,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             type="button"
             onClick={onOpenCreateCampaign}
             aria-label="Create campaign"
-            className="w-[2.5625rem] h-[2.5625rem] rounded-full bg-[#005a45] hover:bg-[#004c3a] active:scale-95 text-white flex items-center justify-center shadow-[0_1.5px_3px_rgba(0,0,0,0.20)] transition-transform"
+            className="w-[2.875rem] h-[2.875rem] rounded-full bg-[#006b4e] hover:bg-[#005c43] active:scale-95 text-white flex items-center justify-center shadow-[0_2px_6px_rgba(0,107,78,0.28)] transition-transform"
           >
-            <Plus className="w-[1.1875rem] h-[1.1875rem] stroke-[2.2]" />
+            <Plus className="w-[1.375rem] h-[1.375rem] stroke-[2.2]" />
           </button>
         </div>
       </header>
@@ -415,7 +416,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         <>
           {/* Filter Row */}
           <div
-            className={`shrink-0 px-[0.9375rem] pb-[1.125rem] flex items-center gap-[0.5625rem] border-b transition-colors ${
+            className={`shrink-0 px-[1rem] pb-[0.9375rem] flex items-center gap-[0.5625rem] border-b transition-colors ${
               isScrolled ? 'border-black/[0.06]' : 'border-transparent'
             }`}
           >
@@ -423,13 +424,13 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               type="button"
               onClick={() => setSortSheetOpen(true)}
               aria-label="Sort and filter campaigns"
-              className={`h-[2.4375rem] w-[2.5rem] shrink-0 rounded-[1.5px] flex items-center justify-center shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
+              className={`h-[2.625rem] w-[2.75rem] shrink-0 rounded-[8px] flex items-center justify-center border transition-colors ${
                 sortField !== 'default'
-                  ? 'bg-[#e4f3fe] text-[#0f64be]'
-                  : 'bg-white text-[#111214] active:bg-black/5'
+                  ? 'bg-[#e1edf7] border-[#cde0f0] text-[#0a78be]'
+                  : 'bg-[#f8f9fb] border-[#e2e7ee] text-[#14191f] shadow-[0_1px_2px_rgba(16,40,60,0.04)] active:bg-[#eef2f6]'
               }`}
             >
-              <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="w-[0.875rem] h-[0.75rem]">
+              <svg viewBox="0 0 16 14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" className="w-[0.9375rem] h-[0.8125rem]">
                 <line x1="1.5" y1="2.5" x2="14.5" y2="2.5" />
                 <line x1="3.8" y1="7" x2="12.2" y2="7" />
                 <line x1="6" y1="11.5" x2="10" y2="11.5" />
@@ -439,7 +440,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => setDateSheetOpen(true)}
-              className="h-[2.4375rem] min-w-[6.75rem] px-[1.25rem] rounded-[1.5px] bg-[#e4f3fe] text-[#0f64be] text-[0.96875rem] font-semibold flex items-center justify-center gap-[0.875rem] whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.10),0_0_1px_rgba(0,0,0,0.05)] active:bg-[#7fb3eb] transition-colors"
+              className="h-[2.625rem] min-w-[7rem] px-[1.125rem] rounded-[8px] bg-[#e1edf7] border border-[#d6e6f3] text-[#0a78be] text-[1rem] font-semibold flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 active:bg-[#d2e4f3] transition-colors"
             >
               <span>{selectedDateOption.label}</span>
               <svg viewBox="0 0 10 6.5" fill="currentColor" aria-hidden="true" className="w-[0.5625rem] h-[0.375rem] shrink-0">
@@ -450,10 +451,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             <button
               type="button"
               onClick={() => setStatusSheetOpen(true)}
-              className={`h-[2.4375rem] min-w-[6.75rem] px-[1.25rem] rounded-[1.5px] text-[0.96875rem] font-semibold flex items-center justify-center gap-[0.875rem] whitespace-nowrap shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.12),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
+              className={`h-[2.625rem] min-w-[6.75rem] px-[1.125rem] rounded-[8px] text-[1rem] font-medium flex items-center justify-center gap-[0.6875rem] whitespace-nowrap shrink-0 border transition-colors ${
                 statusFilter !== 'all'
-                  ? 'bg-[#e4f3fe] text-[#0f64be] active:bg-[#7fb3eb]'
-                  : 'bg-white text-[#111214] active:bg-black/5'
+                  ? 'bg-[#e1edf7] border-[#d6e6f3] text-[#0a78be] font-semibold active:bg-[#d2e4f3]'
+                  : 'bg-[#f8f9fb] border-[#e2e7ee] text-[#14191f] shadow-[0_1px_2px_rgba(16,40,60,0.04)] active:bg-[#eef2f6]'
               }`}
             >
               <span>{statusFilter === 'all' ? 'Status' : statusFilter}</span>
@@ -502,136 +503,165 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               className="flex-1 overflow-y-auto overscroll-y-contain px-[0.9375rem] pt-[0.0625rem] pb-[5.5rem] space-y-[0.9375rem] no-scrollbar"
             >
               {/* Out-of-Funds Warning Banner matching Meta Ads Manager screenshot */}
-              {isOutOfFunds && (
-                <div className="bg-white rounded-[4px] px-[1rem] py-[1rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)]">
-                  <div className="flex flex-col items-start">
-                    <div className="mb-[0.625rem]">
-                      <AlertTriangle className="w-[1.25rem] h-[1.25rem] fill-[#e5484d] text-[#e5484d] stroke-white stroke-[1.6]" />
-                    </div>
-                    <h2 className="text-[1.0625rem] font-bold text-[#111214] leading-[1.25]">
-                      Add funds to start advertising again
-                    </h2>
-                    <p className="text-[0.875rem] text-[#4b4f56] leading-[1.4] mt-[0.25rem]">
-                      Your ads are not delivering because you&apos;re out of available funds. Add
-                      funds to your account to resume your ads.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onAddFunds) {
-                          setQuickFundsMethod(
-                            account.paymentMethods[0]?.label || 'Manual payment'
-                          );
-                          setQuickFundsAmount('1000');
-                          setAddFundsSheetOpen(true);
-                        } else {
-                          onOpenBilling();
-                        }
-                      }}
-                      className="mt-[0.875rem] w-full h-[2.5625rem] rounded-[4px] bg-[#1877f2] hover:bg-[#166fe5] active:bg-[#1464d6] text-white text-[0.9375rem] font-semibold transition-colors"
-                    >
-                      Add funds
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Summary Card 1: Total amount spent + Spending limit */}
-              <div className="bg-white rounded-[1.5px] px-[1rem] py-[0.75rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] grid grid-cols-[1fr_1.12fr] gap-[0.5rem] items-stretch">
-                <div className="min-w-0 flex flex-col justify-between">
-                  <div className="text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">
-                    Total amount spent
-                  </div>
-                  <div className="text-[1.25rem] font-bold text-[#111214] tabular-nums mt-[0.4375rem] leading-[1.1] truncate">
-                    {formatMoney(totalAmountSpent, currency, { spaceAfterSymbol: true })}
-                  </div>
-                </div>
-
+              {/* Account overview Header Row */}
+              <div className="pt-[0.25rem] pb-[0.125rem] flex items-center justify-between">
+                <h2 className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] leading-[1.15]">
+                  Account overview
+                </h2>
                 <button
                   type="button"
-                  onClick={onOpenBilling}
-                  className="min-w-0 text-left group flex flex-col justify-between"
+                  onClick={() => setOverviewHidden((v) => !v)}
+                  className="flex items-center gap-[0.375rem] text-[0.9375rem] font-medium text-[#14191f] px-[0.25rem] py-[0.125rem] rounded-[6px] active:bg-black/5"
                 >
-                  <div className="flex items-center justify-between text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">
-                    <span className="truncate">Spending limit</span>
-                    <ChevronRight className="w-[0.9375rem] h-[0.9375rem] text-[#222222] stroke-[2.2] shrink-0" />
-                  </div>
-                  {isOutOfFunds ? (
-                    <div className="text-[0.78125rem] font-semibold text-[#d93025] leading-[1.22] pb-[0.0625rem]">
-                      Account spending limit reached
-                    </div>
-                  ) : (
-                    <div
-                      className={`text-[0.78125rem] font-bold tabular-nums pb-[0.0625rem] leading-[1.2] truncate ${
-                        account.availableFunds < 2000 ? 'text-[#7c1d2a]' : 'text-[#111214]'
-                      }`}
-                    >
-                      {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
-                    </div>
-                  )}
+                  <span>{overviewHidden ? 'Show' : 'Hide'}</span>
+                  <svg
+                    viewBox="0 0 10 6.5"
+                    fill="currentColor"
+                    aria-hidden="true"
+                    className={`w-[0.5625rem] h-[0.375rem] transition-transform ${
+                      overviewHidden ? 'rotate-180' : ''
+                    }`}
+                  >
+                    <path d="M0 6.5h10L5 0z" />
+                  </svg>
                 </button>
               </div>
 
-              {/* Summary Card 2: Opportunity score */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsScrolled(false);
-                  onChangeTab('opportunity');
-                }}
-                className="w-full bg-white rounded-[1.5px] px-[1rem] py-[0.8125rem] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] text-left"
-              >
-                <div className="flex items-center justify-between mb-[0.6875rem]">
-                  <span className="text-[0.8125rem] text-[#6d7075] font-normal leading-[1.15]">Opportunity score</span>
-                  <ChevronRight className="w-[0.9375rem] h-[0.9375rem] text-[#222222] stroke-[2.2] shrink-0" />
-                </div>
-                <div className="flex items-center justify-between gap-[0.75rem]">
-                  <div className="flex items-center gap-[0.625rem] min-w-0">
-                    <svg viewBox="0 0 38 38" className="w-[2.125rem] h-[2.125rem] shrink-0">
-                      <circle
-                        cx="19"
-                        cy="19"
-                        r={arcRadius}
-                        fill="none"
-                        stroke="#e4e6eb"
-                        strokeWidth="6"
-                        strokeDasharray={`${arcCircumference} 100`}
-                        strokeLinecap="round"
-                        transform="rotate(130 19 19)"
-                      />
-                      <circle
-                        cx="19"
-                        cy="19"
-                        r={arcRadius}
-                        fill="none"
-                        stroke="#1566d6"
-                        strokeWidth="6"
-                        strokeDasharray={`${arcCircumference} 100`}
-                        strokeDashoffset={arcOffset}
-                        strokeLinecap="round"
-                        transform="rotate(130 19 19)"
-                      />
-                    </svg>
-                    <div className="flex items-baseline gap-[0.3125rem] min-w-0">
-                      <span className="text-[1.375rem] font-bold text-[#111214] tabular-nums leading-none">
-                        {account.opportunityScore}
-                      </span>
-                      <span className="text-[0.8125rem] text-[#6d7075]">points</span>
+              {!overviewHidden && (
+                <>
+                  {/* Out-of-Funds Warning Banner matching Meta Ads Manager */}
+                  {isOutOfFunds && (
+                    <div className="bg-white rounded-[12px] px-[1.125rem] py-[1.0625rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
+                      <div className="flex flex-col items-start">
+                        <div className="mb-[0.625rem]">
+                          <AlertTriangle className="w-[1.25rem] h-[1.25rem] fill-[#e5484d] text-[#e5484d] stroke-white stroke-[1.6]" />
+                        </div>
+                        <h3 className="text-[1.0625rem] font-bold text-[#14191f] leading-[1.25]">
+                          Add funds to start advertising again
+                        </h3>
+                        <p className="text-[0.875rem] text-[#55616a] leading-[1.4] mt-[0.25rem]">
+                          Your ads are not delivering because you&apos;re out of available funds. Add
+                          funds to your account to resume your ads.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onAddFunds) {
+                              setQuickFundsMethod(
+                                account.paymentMethods[0]?.label || 'Manual payment'
+                              );
+                              setQuickFundsAmount('1000');
+                              setAddFundsSheetOpen(true);
+                            } else {
+                              onOpenBilling();
+                            }
+                          }}
+                          className="mt-[0.875rem] w-full h-[2.625rem] rounded-[8px] bg-[#1877f2] hover:bg-[#166fe5] active:bg-[#1464d6] text-white text-[0.9375rem] font-semibold transition-colors"
+                        >
+                          Add funds
+                        </button>
+                      </div>
                     </div>
+                  )}
+
+                  {/* Summary Card 1: Total amount spent + Spending limit */}
+                  <div className="bg-white rounded-[12px] px-[1.125rem] py-[1.125rem] min-h-[6.875rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] grid grid-cols-[1fr_1.12fr] gap-[0.625rem] items-start">
+                    <div className="min-w-0 flex flex-col justify-start">
+                      <div className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
+                        Total amount spent
+                      </div>
+                      <div className="text-[1.3125rem] font-bold text-[#14191f] tabular-nums mt-[0.75rem] leading-[1.1] truncate">
+                        {formatMoney(totalAmountSpent, currency, { spaceAfterSymbol: true })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onOpenBilling}
+                      className="min-w-0 text-left group flex flex-col justify-start"
+                    >
+                      <div className="flex items-center justify-between text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">
+                        <span className="truncate">Spending limit</span>
+                        <ChevronRight className="w-[1rem] h-[1rem] text-[#14191f] stroke-[2.2] shrink-0" />
+                      </div>
+                      {isOutOfFunds ? (
+                        <div className="text-[0.875rem] font-semibold text-[#a31621] leading-[1.3] mt-[0.5rem]">
+                          Account spending limit reached
+                        </div>
+                      ) : (
+                        <div
+                          className={`text-[0.875rem] font-bold tabular-nums leading-[1.25] mt-[0.5rem] truncate ${
+                            account.availableFunds < 2000 ? 'text-[#a31621]' : 'text-[#14191f]'
+                          }`}
+                        >
+                          {formatMoney(account.availableFunds, currency, { spaceAfterSymbol: true })} remaining
+                        </div>
+                      )}
+                    </button>
                   </div>
 
-                  <div className="flex items-baseline gap-[0.375rem] shrink-0">
-                    <span className="text-[1.375rem] font-bold text-[#111214] tabular-nums leading-none">
-                      {account.recommendationsCount}
-                    </span>
-                    <span className="text-[0.8125rem] text-[#6d7075] whitespace-nowrap">recommendations</span>
-                  </div>
-                </div>
-              </button>
+                  {/* Summary Card 2: Opportunity score */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsScrolled(false);
+                      onChangeTab('opportunity');
+                    }}
+                    className="w-full bg-white rounded-[12px] px-[1.125rem] py-[1rem] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] text-left"
+                  >
+                    <div className="flex items-center justify-between mb-[0.75rem]">
+                      <span className="text-[0.875rem] text-[#5e6a73] font-normal leading-[1.2]">Opportunity score</span>
+                      <ChevronRight className="w-[1rem] h-[1rem] text-[#14191f] stroke-[2.2] shrink-0" />
+                    </div>
+                    <div className="flex items-center justify-between gap-[0.75rem]">
+                      <div className="flex items-center gap-[0.6875rem] min-w-0">
+                        <svg viewBox="0 0 38 38" className="w-[2.375rem] h-[2.375rem] shrink-0">
+                          <circle
+                            cx="19"
+                            cy="19"
+                            r={arcRadius}
+                            fill="none"
+                            stroke="#e4edf4"
+                            strokeWidth="5.5"
+                            strokeDasharray={`${arcCircumference} 100`}
+                            strokeLinecap="round"
+                            transform="rotate(130 19 19)"
+                          />
+                          <circle
+                            cx="19"
+                            cy="19"
+                            r={arcRadius}
+                            fill="none"
+                            stroke="#0a78be"
+                            strokeWidth="5.5"
+                            strokeDasharray={`${arcCircumference} 100`}
+                            strokeDashoffset={arcOffset}
+                            strokeLinecap="round"
+                            transform="rotate(130 19 19)"
+                          />
+                        </svg>
+                        <div className="flex items-baseline gap-[0.375rem] min-w-0">
+                          <span className="text-[1.4375rem] font-bold text-[#14191f] tabular-nums leading-none">
+                            {account.opportunityScore}
+                          </span>
+                          <span className="text-[0.875rem] text-[#5e6a73]">points</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-baseline gap-[0.375rem] shrink-0">
+                        <span className="text-[1.4375rem] font-bold text-[#14191f] tabular-nums leading-none">
+                          {account.recommendationsCount}
+                        </span>
+                        <span className="text-[0.875rem] text-[#5e6a73] whitespace-nowrap">recommendations</span>
+                      </div>
+                    </div>
+                  </button>
+                </>
+              )}
 
               {/* Campaigns Section Header Row */}
-              <div className="pt-[0.1875rem] pb-0 flex items-center justify-between">
-                <h2 className="text-[1.375rem] font-bold text-[#111214] tracking-[-0.015em] leading-[1.15]">
+              <div className="pt-[0.375rem] pb-0 flex items-center justify-between">
+                <h2 className="text-[1.4375rem] font-bold text-[#14191f] tracking-[-0.02em] leading-[1.15]">
                   Campaigns
                 </h2>
                 <div className="flex items-center gap-[0.75rem] -mr-[0.25rem]">
@@ -711,7 +741,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
               {/* Campaign Cards */}
               {visibleCampaigns.length === 0 ? (
-                <div className="bg-white rounded-[1.5px] p-[1.5rem] text-center shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)]">
+                <div className="bg-white rounded-[12px] p-[1.5rem] text-center shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)]">
                   <p className="text-[0.9375rem] font-medium text-[#111214] mb-[0.25rem]">
                     {allAccountCampaignsCount === 0 ? 'No campaigns in this account' : 'No matching campaigns'}
                   </p>
@@ -755,50 +785,50 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   return (
                     <div
                       key={campaign.id}
-                      className={`bg-white rounded-[1.5px] shadow-[0_1px_3px_rgba(0,0,0,0.13),0_0_1px_rgba(0,0,0,0.06)] transition-colors ${
-                        compactView ? 'px-[0.875rem] py-[0.625rem]' : 'px-[1rem] pt-[1rem] pb-[0.9375rem]'
+                      className={`bg-white rounded-[12px] shadow-[0_2px_10px_rgba(24,52,72,0.06),0_0_1px_rgba(24,52,72,0.05)] transition-colors ${
+                        compactView ? 'px-[1rem] py-[0.75rem]' : 'px-[1.125rem] pt-[1.125rem] pb-[1.0625rem]'
                       }`}
                     >
                       {/* Card Header Row */}
-                      <div className="flex items-start justify-between gap-[0.5rem] mb-[0.875rem]">
+                      <div className="flex items-start justify-between gap-[0.5rem] mb-[1rem]">
                         <button
                           type="button"
                           onClick={() => onOpenCampaignDetail(campaign.id)}
-                          className="flex items-center gap-[0.6875rem] min-w-0 flex-1 text-left"
+                          className="flex items-center gap-[0.75rem] min-w-0 flex-1 text-left"
                         >
-                          <div className="relative w-[2.75rem] h-[2.75rem] shrink-0">
-                            <div className="w-[2.75rem] h-[2.75rem] rounded-[2px] overflow-hidden border border-black/[0.06]">
+                          <div className="relative w-[2.875rem] h-[2.875rem] shrink-0">
+                            <div className="w-[2.875rem] h-[2.875rem] rounded-[8px] overflow-hidden border border-black/[0.06]">
                               <AdCreativeVisual creative={campaign.creative} size="thumb" />
                             </div>
                             <span
-                              className={`absolute -bottom-[0.125rem] -right-[0.125rem] w-[0.6875rem] h-[0.6875rem] rounded-full border-[2px] border-white ${
-                                isActive && !isOutOfFunds ? 'bg-[#1e8e4e]' : 'bg-[#8a8d91]'
+                              className={`absolute -bottom-[0.125rem] -right-[0.125rem] w-[0.75rem] h-[0.75rem] rounded-full border-[2px] border-white ${
+                                isActive && !isOutOfFunds ? 'bg-[#00865c]' : 'bg-[#aeb7bf]'
                               }`}
                             />
                           </div>
 
                           <div className="min-w-0 flex-1">
-                            <div className="text-[1.0625rem] font-normal text-[#111214] truncate leading-[1.2]">
+                            <div className="text-[1.0625rem] font-medium text-[#14191f] truncate leading-[1.25]">
                               {campaign.name}
                             </div>
-                            <div className="flex items-center gap-[0.25rem] text-[0.78125rem] leading-[1.25] mt-[0.1875rem]">
+                            <div className="flex items-center gap-[0.3125rem] text-[0.84375rem] leading-[1.25] mt-[0.1875rem]">
                               {isActive && isOutOfFunds ? (
                                 <>
-                                  <span className="font-medium text-[#6d7075]">Not delivering</span>
-                                  <span className="text-[#6d7075]">•</span>
-                                  <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                                  <span className="font-normal text-[#5e6a73]">Not delivering</span>
+                                  <span className="text-[#5e6a73]">•</span>
+                                  <span className="text-[#5e6a73] truncate">{campaign.objective}</span>
                                 </>
                               ) : (
                                 <>
                                   <span
                                     className={`font-medium ${
-                                      isActive ? 'text-[#367c6a]' : 'text-[#6d7075]'
+                                      isActive ? 'text-[#006b4e]' : 'text-[#5e6a73]'
                                     }`}
                                   >
                                     {campaign.status}
                                   </span>
-                                  <span className="text-[#6d7075]">•</span>
-                                  <span className="text-[#6d7075] truncate">{campaign.objective}</span>
+                                  <span className="text-[#5e6a73]">•</span>
+                                  <span className="text-[#5e6a73] truncate">{campaign.objective}</span>
                                 </>
                               )}
                             </div>
@@ -809,9 +839,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                           type="button"
                           onClick={() => setMenuCampaign(campaign)}
                           aria-label={`Actions for ${campaign.name}`}
-                          className="w-[1.75rem] h-[1.75rem] -mr-[0.375rem] -mt-[0.25rem] flex items-center justify-center rounded-full text-[#3c4043] hover:bg-black/5 shrink-0"
+                          className="w-[1.875rem] h-[1.875rem] -mr-[0.375rem] -mt-[0.25rem] flex items-center justify-center rounded-full text-[#3c4043] hover:bg-black/5 shrink-0"
                         >
-                          <MoreVertical className="w-[1.0625rem] h-[1.0625rem]" />
+                          <MoreVertical className="w-[1.125rem] h-[1.125rem]" />
                         </button>
                       </div>
 
@@ -821,31 +851,31 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                         onClick={() => onOpenCampaignDetail(campaign.id)}
                         className="w-full grid grid-cols-[0.92fr_1.04fr_1.04fr] text-left"
                       >
-                        <div className="pr-[0.5rem] border-r border-[#d6d8dd] min-w-0">
-                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                        <div className="pr-[0.5rem] border-r border-[#dce2e6] min-w-0">
+                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
                             {snap.results}
                           </div>
-                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem]">
+                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem]">
                             {campaign.resultLabel}
                           </div>
                         </div>
 
-                        <div className="px-[0.6875rem] border-r border-[#d6d8dd] min-w-0">
-                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                        <div className="px-[0.75rem] border-r border-[#dce2e6] min-w-0">
+                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
                             {snap.results > 0
                               ? formatMoney(cpr, currency)
                               : `${getCurrencySymbol(currency)}0.00`}
                           </div>
-                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
+                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
                             Cost per result
                           </div>
                         </div>
 
-                        <div className="pl-[0.6875rem] min-w-0">
-                          <div className="text-[1.03125rem] font-bold text-[#111214] tabular-nums leading-[1.15] whitespace-nowrap">
+                        <div className="pl-[0.75rem] min-w-0">
+                          <div className="text-[1.0625rem] font-bold text-[#14191f] tabular-nums leading-[1.2] whitespace-nowrap">
                             {formatMoney(snap.amountSpent, currency)}
                           </div>
-                          <div className="text-[0.78125rem] text-[#6d7075] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>
+                          <div className="text-[0.84375rem] text-[#5e6a73] leading-[1.28] mt-[0.25rem] whitespace-nowrap">Spent</div>
                         </div>
                       </button>
                     </div>
