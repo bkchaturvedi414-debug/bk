@@ -3,7 +3,7 @@ import { Check, ChevronLeft, X } from 'lucide-react';
 import type { Campaign } from '../types/ads';
 import { AdCreativeVisual } from './AdCreativeVisual';
 import { BottomSheet } from './BottomSheet';
-import { MonitorMiniIcon } from './MetaIcons';
+import { FloatingSwirlButton, MonitorMiniIcon } from './MetaIcons';
 
 interface EditAdCreativeScreenProps {
   campaign: Campaign;
@@ -64,6 +64,7 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
     () => !CTA_OPTIONS.slice(0, 4).includes(creative.ctaLabel || 'Learn more')
   );
   const [aiInfoOpen, setAiInfoOpen] = useState(false);
+  const [creativeSummaryOpen, setCreativeSummaryOpen] = useState(false);
 
   // Brief Meta-style loading spinner matching transition before Edit ad creative appears
   useEffect(() => {
@@ -144,7 +145,7 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
       </header>
 
       {/* Scrollable Sections */}
-      <div className="flex-1 overflow-y-auto no-scrollbar">
+      <div className="flex-1 overflow-y-auto no-scrollbar pb-16">
         {/* AI Transparency Block */}
         <div className="bg-white px-4 py-3.5 border-b border-[#e4e6eb]">
           <div className="flex items-start justify-between gap-3">
@@ -366,6 +367,64 @@ export const EditAdCreativeScreen: React.FC<EditAdCreativeScreenProps> = ({
           Publish
         </button>
       </div>
+
+      {/* Floating Swirl Button above Publish footer matching screenshot */}
+      <FloatingSwirlButton
+        onClick={() => setCreativeSummaryOpen(true)}
+        ariaLabel="Ad creative summary"
+        positionClass="right-3.5 bottom-[74px]"
+      />
+
+      <BottomSheet
+        open={creativeSummaryOpen}
+        onClose={() => setCreativeSummaryOpen(false)}
+        title="Ad creative summary"
+      >
+        <div className="px-5 py-2 space-y-3 text-[13.5px] text-[#4b4f56]">
+          <div className="rounded-lg bg-[#f4f6f9] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Campaign</span>
+              <span className="font-medium text-[#1c1e21] truncate max-w-[65%]">
+                {campaign.name}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Headline</span>
+              <span className="font-medium text-[#1c1e21] truncate max-w-[65%]">
+                {headline.trim() || 'Not set'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Call to action</span>
+              <span className="font-medium text-[#1c1e21]">{ctaLabel}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Destination</span>
+              <span className="font-medium text-[#1c1e21] truncate max-w-[65%]">
+                {selectedWebsite || creative.destinationUrl || 'Not set'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">AI label</span>
+              <span className="font-medium text-[#1c1e21]">
+                {aiDisclosure ? 'On' : 'Off'}
+              </span>
+            </div>
+          </div>
+          {onPreviewAd && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreativeSummaryOpen(false);
+                onPreviewAd();
+              }}
+              className="w-full h-10 rounded-[6px] bg-[#1868db] text-white text-[14px] font-medium"
+            >
+              Preview ad
+            </button>
+          )}
+        </div>
+      </BottomSheet>
 
       <BottomSheet
         open={aiInfoOpen}
