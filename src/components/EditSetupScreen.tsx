@@ -35,6 +35,7 @@ import {
   AudienceOutlineIcon,
   CardOutlineIcon,
   CreativeEditOutlineIcon,
+  FloatingSwirlButton,
   PlacementsOutlineIcon,
   VideoFilmOutlineIcon,
 } from './MetaIcons';
@@ -68,6 +69,7 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
 
   const [campaignMoreOpen, setCampaignMoreOpen] = useState(false);
   const [adSetMoreOpen, setAdSetMoreOpen] = useState(false);
+  const [setupSummaryOpen, setSetupSummaryOpen] = useState(false);
 
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState(String(campaign.dailyBudget));
@@ -320,7 +322,7 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
       </header>
 
       {/* Scrollable Campaign / Ad set / Ad setup cards */}
-      <div className="flex-1 overflow-y-auto no-scrollbar pb-8">
+      <div className="flex-1 overflow-y-auto no-scrollbar pb-20">
         {/* CAMPAIGN Section */}
         <section className="bg-white mt-2.5 border-y border-[#e4e6eb]">
           <div className="px-4 pt-3.5 pb-1.5">
@@ -569,6 +571,63 @@ export const EditSetupScreen: React.FC<EditSetupScreenProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Floating Swirl Button matching all other screens */}
+      <FloatingSwirlButton
+        onClick={() => setSetupSummaryOpen(true)}
+        ariaLabel="Campaign setup summary"
+        positionClass="right-3.5 bottom-4"
+      />
+
+      {/* Setup Summary Sheet */}
+      <BottomSheet
+        open={setupSummaryOpen}
+        onClose={() => setSetupSummaryOpen(false)}
+        title="Campaign setup summary"
+      >
+        <div className="px-5 py-2 space-y-3 text-[13.5px] text-[#4b4f56]">
+          <div className="rounded-lg bg-[#f4f6f9] p-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Status</span>
+              <span className="font-medium text-[#1c1e21]">
+                {campaign.status === 'Paused' ? 'Off' : campaign.status}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Daily budget</span>
+              <span className="font-medium text-[#1c1e21] tabular-nums">
+                {formatMoney(campaign.dailyBudget, currency)} {currency}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Objective</span>
+              <span className="font-medium text-[#1c1e21]">{campaign.objective}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Schedule</span>
+              <span className="font-medium text-[#1c1e21] truncate max-w-[65%]">
+                {campaign.startDate}-{campaign.endDate || 'ongoing'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#65676b]">Placements</span>
+              <span className="font-medium text-[#1c1e21] truncate max-w-[65%]">
+                {campaign.placements}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSetupSummaryOpen(false);
+              onOpenEditAdCreative(campaign.id);
+            }}
+            className="w-full h-10 rounded-[6px] bg-[#1868db] text-white text-[14px] font-medium"
+          >
+            Edit ad creative
+          </button>
+        </div>
+      </BottomSheet>
 
       {/* Edit Budget Modal */}
       <BottomSheet

@@ -79,6 +79,49 @@ const SEED_TX_IDS = new Set(SEED_TRANSACTIONS.map((t) => t.id));
 
 const STORAGE_KEY = LIGHT_STORAGE_KEY;
 const PREV_STORAGE_KEY = 'meta_ads_mobile_workspace_v2';
+const DELETED_CAMPAIGNS_KEY = 'meta_ads_deleted_campaign_ids_v1';
+const PENDING_DELETE_CAMPAIGNS_KEY = 'meta_ads_pending_cloud_delete_ids_v1';
+const KNOWN_CLOUD_CAMPAIGNS_KEY = 'meta_ads_known_cloud_campaign_ids_v1';
+
+function readIdSet(key: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((v): v is string => typeof v === 'string' && v.length > 0))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeIdSet(key: string, ids: Set<string>) {
+  try {
+    // Keep storage bounded while preserving tombstones
+    const list = Array.from(ids);
+    const trimmed = list.length > 2000 ? list.slice(list.length - 2000) : list;
+    window.localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function extractCampaignTimestamp(campaign: Campaign): number {
+  const m = /(?:^|-)(\d{13})(?:$|[-_])/.exec(campaign.id);
+  if (m) return Number(m[1]) || 0;
+  return 0;
+}
+
+function hasSnapshotActivity(snap: CampaignMetricSnapshot): boolean {
+  return (
+    (Number(snap.amountSpent) || 0) > 0 ||
+    (Number(snap.results) || 0) > 0 ||
+    (Number(snap.impressions) || 0) > 0 ||
+    (Number(snap.reach) || 0) > 0 ||
+    (Number(snap.linkClicks) || 0) > 0
+  );
+}
 
 export interface PersistedWorkspace {
   accounts: AdAccount[];
@@ -651,8 +694,16 @@ export function useAdsStore() {
       const idbNorm = idbRaw ? normalizeWorkspace(idbRaw) : null;
       if (idbNorm) candidates.push(idbNorm);
 
+      const deletedIds = readIdSet(DELETED_CAMPAIGNS_KEY);
       const merged = mergeWorkspaces(candidates);
-      const hydrated = await hydrateMediaFromIndexedDB(merged);
+      const filteredMerged: PersistedWorkspace =
+        deletedIds.size > 0
+          ? {
+              ...merged,
+              campaigns: merged.campaigns.filter((c) => !deletedIds.has(c.id)),
+            }
+          : merged;
+      const hydrated = await hydrateMediaFromIndexedDB(filteredMerged);
       if (cancelled || hasUserMutatedRef.current) {
         hasHydratedRef.current = true;
         return;
@@ -929,15 +980,54 @@ export function useAdsStore() {
         await clearLocalWorkspaceAndMedia();
         clearMediaCaches();
         clearCloudMediaCaches();
+        writeIdSet(DELETED_CAMPAIGNS_KEY, new Set());
+        writeIdSet(PENDING_DELETE_CAMPAIGNS_KEY, new Set());
+        writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, new Set());
         const freshSeed = createSeedWorkspace();
         latestWorkspaceRef.current = freshSeed;
         setWorkspaceState(freshSeed);
       }
       setLastCloudUid(user.uid);
 
+      // Flush any campaign deletes queued while offline or before auth resolved
+      const deletedIds = readIdSet(DELETED_CAMPAIGNS_KEY);
+      const pendingDeleteIds = readIdSet(PENDING_DELETE_CAMPAIGNS_KEY);
+      const knownCloudIds = readIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY);
+      if (pendingDeleteIds.size > 0) {
+        let pendingChanged = false;
+        for (const delId of Array.from(pendingDeleteIds)) {
+          if (isCancelled()) return;
+          try {
+            await cloudDeleteCampaign(user.uid, delId);
+            pendingDeleteIds.delete(delId);
+            knownCloudIds.delete(delId);
+            pendingChanged = true;
+          } catch {
+            // Keep queued to retry on next cloud sync
+          }
+        }
+        if (pendingChanged) {
+          writeIdSet(PENDING_DELETE_CAMPAIGNS_KEY, pendingDeleteIds);
+          writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, knownCloudIds);
+        }
+      }
+
       const startedLocalUpdatedAt = latestWorkspaceRef.current.updatedAt;
       const cloud = await loadCloudWorkspace(user.uid);
       if (isCancelled()) return;
+
+      // Never allow locally deleted campaigns back even if a pending delete failed temporarily
+      const liveCloudCampaigns = cloud.campaigns.filter((c) => !deletedIds.has(c.id));
+      const liveCloudCampIdSet = new Set(liveCloudCampaigns.map((c) => c.id));
+      // Campaigns previously synced from cloud that are now gone were permanently deleted on another device
+      const removedFromCloudIds = new Set<string>();
+      for (const knownId of knownCloudIds) {
+        if (!liveCloudCampIdSet.has(knownId)) {
+          removedFromCloudIds.add(knownId);
+        }
+      }
+      const nextKnownCloudIds = new Set(liveCloudCampaigns.map((c) => c.id));
+      writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, nextKnownCloudIds);
 
       cloudMetaRef.current = {
         profileCreatedAt: cloud.profileCreatedAt,
@@ -985,7 +1075,7 @@ export function useAdsStore() {
       const cloudAccountByUsername = new Map(
         cloud.accounts.map((a) => [a.username.toLowerCase(), a])
       );
-      const cloudCampIdSet = new Set(cloud.campaigns.map((c) => c.id));
+      const cloudCampIdSet = new Set(liveCloudCampaigns.map((c) => c.id));
       const cloudTxIdSet = new Set(cloud.transactions.map((t) => t.id));
 
       const localToCloudAccountIdMap = new Map<string, string>();
@@ -1009,6 +1099,7 @@ export function useAdsStore() {
       const extraCampaigns: Campaign[] = [];
       for (const c of local.campaigns) {
         if (cloudCampIdSet.has(c.id)) continue;
+        if (deletedIds.has(c.id) || removedFromCloudIds.has(c.id)) continue;
         const mappedAccId = localToCloudAccountIdMap.get(c.accountId) || c.accountId;
         const belongsToExtra = extraAccIds.has(mappedAccId);
         const belongsToCloudCustom =
@@ -1052,7 +1143,7 @@ export function useAdsStore() {
 
       const healedCloudCampaignsToWrite: Campaign[] = [];
       const hydratedCloudCampaigns = await Promise.all(
-        cloud.campaigns.map(async (cc) => {
+        liveCloudCampaigns.map(async (cc) => {
           const localMatch = localCampById.get(cc.id);
           const localHasMediaRefDiff = Boolean(
             localMatch?.creative?.mediaRefId &&
@@ -1182,10 +1273,19 @@ export function useAdsStore() {
       const hydratedMerged = await hydrateMediaFromIndexedDB(mergedWorkspace);
       if (isCancelled()) return;
 
-      const rawFinalMergedState =
+      const rawMergedState =
         latestWorkspaceRef.current.updatedAt > startedLocalUpdatedAt
           ? mergeWorkspaces([latestWorkspaceRef.current, hydratedMerged])
           : hydratedMerged;
+
+      const blockedCampaignIds = new Set([...deletedIds, ...removedFromCloudIds]);
+      const rawFinalMergedState: PersistedWorkspace =
+        blockedCampaignIds.size > 0
+          ? {
+              ...rawMergedState,
+              campaigns: rawMergedState.campaigns.filter((c) => !blockedCampaignIds.has(c.id)),
+            }
+          : rawMergedState;
 
       const diversifiedMerged = diversifyDuplicateBudgetsAndLikes(rawFinalMergedState.campaigns);
       const finalMergedState: PersistedWorkspace =
@@ -1229,6 +1329,11 @@ export function useAdsStore() {
           existingProfileCreatedAt: cloud.profileCreatedAt,
         });
         cloudMetaRef.current.profileCreatedAt = cloudMetaRef.current.profileCreatedAt || true;
+        if (extraCampaigns.length > 0) {
+          const updatedKnown = readIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY);
+          for (const ec of extraCampaigns) updatedKnown.add(ec.id);
+          writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, updatedKnown);
+        }
       }
       resolveProfileReadyRef.current?.();
       resolveProfileReadyRef.current = null;
@@ -1524,7 +1629,35 @@ export function useAdsStore() {
         return cprA - cprB;
       }
       if (sortField === 'name_asc') return a.name.localeCompare(b.name);
-      return 0;
+
+      // Default date-aware ordering:
+      // - On "yesterday": campaigns that actually ran yesterday come first (active first),
+      //   above today-only or off campaigns.
+      // - On "today" and rolling ranges: active campaigns come first (with activity for that date
+      //   above idle active), followed by off campaigns that had activity for that date, then off campaigns.
+      const actA = hasSnapshotActivity(mA);
+      const actB = hasSnapshotActivity(mB);
+      const onA = a.status === 'Active';
+      const onB = b.status === 'Active';
+
+      const getTier = (isOn: boolean, hasAct: boolean): number => {
+        if (dateFilter === 'yesterday') {
+          if (hasAct && isOn) return 0;
+          if (hasAct) return 1;
+          if (isOn) return 2;
+          return 3;
+        }
+        if (isOn && hasAct) return 0;
+        if (isOn) return 1;
+        if (hasAct) return 2;
+        return 3;
+      };
+
+      const tierDiff = getTier(onA, actA) - getTier(onB, actB);
+      if (tierDiff !== 0) return tierDiff;
+      if (mB.amountSpent !== mA.amountSpent) return mB.amountSpent - mA.amountSpent;
+      if (mB.results !== mA.results) return mB.results - mA.results;
+      return extractCampaignTimestamp(b) - extractCampaignTimestamp(a);
     });
 
   const activeCampaignsCount = accountCampaigns.filter((c) => c.status === 'Active').length;
@@ -2153,6 +2286,9 @@ export function useAdsStore() {
             transactions: generatedTxs,
             updatedAccount: updatedAcc,
           });
+          const known = readIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY);
+          for (const created of createdCampaigns) known.add(created.id);
+          writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, known);
           if (
             sharedMediaRefId &&
             input.customMediaDataUrl &&
@@ -2523,13 +2659,16 @@ export function useAdsStore() {
         };
       });
 
-      runCloudTask(() =>
-        cloudSaveAdRun({
+      runCloudTask(async () => {
+        await cloudSaveAdRun({
           uid: auth.currentUser!.uid,
           campaigns: [duplicated],
           transactions: [],
-        })
-      );
+        });
+        const known = readIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY);
+        known.add(duplicated.id);
+        writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, known);
+      });
 
       return duplicated;
     },
@@ -2538,11 +2677,33 @@ export function useAdsStore() {
 
   const deleteCampaign = useCallback(
     (campaignId: string) => {
+      // Record permanent local tombstone and pending cloud delete before updating state
+      const deletedIds = readIdSet(DELETED_CAMPAIGNS_KEY);
+      deletedIds.add(campaignId);
+      writeIdSet(DELETED_CAMPAIGNS_KEY, deletedIds);
+
+      const pendingDeleteIds = readIdSet(PENDING_DELETE_CAMPAIGNS_KEY);
+      pendingDeleteIds.add(campaignId);
+      writeIdSet(PENDING_DELETE_CAMPAIGNS_KEY, pendingDeleteIds);
+
+      delete cloudMetaRef.current.campaignCreatedAtMap[campaignId];
+
       setWorkspace((prev) => ({
         ...prev,
         campaigns: prev.campaigns.filter((c) => c.id !== campaignId),
       }));
-      runCloudTask(() => cloudDeleteCampaign(auth.currentUser!.uid, campaignId));
+
+      runCloudTask(async () => {
+        await cloudDeleteCampaign(auth.currentUser!.uid, campaignId);
+        const latestPending = readIdSet(PENDING_DELETE_CAMPAIGNS_KEY);
+        if (latestPending.delete(campaignId)) {
+          writeIdSet(PENDING_DELETE_CAMPAIGNS_KEY, latestPending);
+        }
+        const latestKnown = readIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY);
+        if (latestKnown.delete(campaignId)) {
+          writeIdSet(KNOWN_CLOUD_CAMPAIGNS_KEY, latestKnown);
+        }
+      });
     },
     [runCloudTask, setWorkspace]
   );

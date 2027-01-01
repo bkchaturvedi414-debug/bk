@@ -450,7 +450,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
             </h1>
             <div className="flex items-center gap-1.5 text-[12.5px] leading-tight mt-0.5">
               <span className={`font-normal ${isActive ? 'text-[#167d4b]' : 'text-[#65676b]'}`}>
-                {campaign.status}
+                {campaign.status === 'Paused' ? 'Off' : campaign.status}
               </span>
               <span className="text-[#65676b] truncate">{campaign.objective}</span>
             </div>
@@ -463,7 +463,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
             type="button"
             role="switch"
             aria-checked={isActive}
-            aria-label={isActive ? 'Pause campaign' : 'Activate campaign'}
+            aria-label={isActive ? 'Turn off campaign' : 'Turn on campaign'}
             onClick={() => onToggleCampaignStatus(campaign.id)}
             className={`relative w-[42px] h-[24px] rounded-full transition-colors duration-200 flex items-center ${
               isActive ? 'bg-[#cfe1fb]' : 'bg-[#d8dadf]'
@@ -935,7 +935,7 @@ export const CampaignDetailScreen: React.FC<CampaignDetailScreenProps> = ({
                       }`}
                     />
                     <span className={`font-normal ${isActive ? 'text-[#167d4b]' : 'text-[#65676b]'}`}>
-                      {campaign.status}
+                      {campaign.status === 'Paused' ? 'Off' : campaign.status}
                     </span>
                   </div>
                   <div className="text-[0.96875rem] font-normal text-[#1c1e21] truncate mt-[0.125rem]">

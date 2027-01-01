@@ -457,7 +457,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                   : 'bg-[#f8f9fb] border-[#e2e7ee] text-[#14191f] shadow-[0_1px_2px_rgba(16,40,60,0.04)] active:bg-[#eef2f6]'
               }`}
             >
-              <span>{statusFilter === 'all' ? 'Status' : statusFilter}</span>
+              <span>
+                {statusFilter === 'all' ? 'Status' : statusFilter === 'Paused' ? 'Off' : statusFilter}
+              </span>
               <svg viewBox="0 0 10 6.5" fill="currentColor" aria-hidden="true" className="w-[0.5625rem] h-[0.375rem] shrink-0">
                 <path d="M0 0h10L5 6.5z" />
               </svg>
@@ -825,7 +827,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                                       isActive ? 'text-[#006b4e]' : 'text-[#5c6870]'
                                     }`}
                                   >
-                                    {campaign.status}
+                                    {campaign.status === 'Paused' ? 'Off' : campaign.status}
                                   </span>
                                   <span className="text-[#5c6870]">•</span>
                                   <span className="text-[#5c6870] truncate">{campaign.objective}</span>
@@ -862,9 +864,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
 
                         <div className="px-[0.75rem] border-r border-[#dce2e6] min-w-0">
                           <div className="text-[1.0625rem] font-semibold text-[#141d24] tabular-nums leading-[1.2] tracking-[0em] whitespace-nowrap">
-                            {snap.results > 0
-                              ? formatMoney(cpr, currency)
-                              : `${getCurrencySymbol(currency)}0.00`}
+                            {snap.results > 0 ? formatMoney(cpr, currency) : '--'}
                           </div>
                           <div className="text-[0.84375rem] text-[#5c6870] leading-[1.28] mt-[0.25rem] whitespace-nowrap">
                             Cost per result
@@ -1810,7 +1810,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             [
               { key: 'all', label: 'All campaigns' },
               { key: 'Active', label: 'Active' },
-              { key: 'Paused', label: 'Paused' },
+              { key: 'Paused', label: 'Off' },
               { key: 'Draft', label: 'Draft' },
               { key: 'Completed', label: 'Completed' },
             ] as { key: StatusFilterKey; label: string }[]
@@ -2001,12 +2001,12 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               {menuCampaign.status === 'Active' ? (
                 <>
                   <Pause className="w-4 h-4 text-[#65676b]" />
-                  <span>Pause campaign</span>
+                  <span>Turn off campaign</span>
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 text-[#147a47]" />
-                  <span>Resume campaign</span>
+                  <span>Turn on campaign</span>
                 </>
               )}
             </button>
@@ -2047,7 +2047,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         {confirmDeleteCampaign && (
           <div className="px-5 py-2 space-y-4">
             <p className="text-[14px] text-[#4b4f56] leading-relaxed">
-              Are you sure you want to delete <strong className="text-[#1c1e21]">{confirmDeleteCampaign.name}</strong>? This action removes the campaign and its ad set from your workspace.
+              Are you sure you want to permanently delete <strong className="text-[#1c1e21]">{confirmDeleteCampaign.name}</strong>? This removes it permanently from this device and your Google Cloud workspace.
             </p>
             <div className="grid grid-cols-2 gap-3">
               <button
