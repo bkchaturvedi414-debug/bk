@@ -45,40 +45,38 @@ const FULL_TO_SHORT_MONTH: Record<string, string> = {
 };
 
 /**
- * Converts any full month name (e.g. "December 18, 2026" or "18 December 2026")
- * into the short Meta receipt format ("18 Dec, 2026").
+ * Converts date strings (e.g. "18 December 2026", "December 18, 2026", or "18 Dec, 2026, 7:43 PM")
+ * into the exact Meta receipt format: "Dec 29, 2026, 7:43 PM".
  */
 export function abbreviateMonthNames(input: string): string {
   if (!input) return '';
   let out = input.trim();
-  // "December 18, 2026" -> "18 Dec, 2026"
+  const toShortMon = (mon: string): string => {
+    const key = mon.toLowerCase();
+    return FULL_TO_SHORT_MONTH[key] || (key === 'sept' ? 'Sep' : mon.slice(0, 3));
+  };
+  // "29 December 2026" / "29 Dec, 2026" -> "Dec 29, 2026"
+  out = out.replace(
+    /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec),?\s+(\d{4})\b/gi,
+    (_match, day: string, mon: string, year: string) =>
+      `${toShortMon(mon)} ${Number(day)}, ${year}`
+  );
+  // "December 29, 2026" / "Dec 29 2026" -> "Dec 29, 2026"
   out = out.replace(
     /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\s+(\d{1,2}),?\s+(\d{4})\b/gi,
-    (_match, mon: string, day: string, year: string) => {
-      const key = mon.toLowerCase();
-      const shortMon =
-        FULL_TO_SHORT_MONTH[key] || (key === 'sept' ? 'Sep' : mon.slice(0, 3));
-      return `${Number(day)} ${shortMon}, ${year}`;
-    }
-  );
-  // Any remaining standalone full month names (e.g. "18 December 2026") -> "18 Dec, 2026"
-  out = out.replace(
-    /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b/gi,
-    (_match, day: string, mon: string, year: string) => {
-      const shortMon = FULL_TO_SHORT_MONTH[mon.toLowerCase()] || mon.slice(0, 3);
-      return `${Number(day)} ${shortMon}, ${year}`;
-    }
+    (_match, mon: string, day: string, year: string) =>
+      `${toShortMon(mon)} ${Number(day)}, ${year}`
   );
   out = out.replace(
     /\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/gi,
-    (mon: string) => FULL_TO_SHORT_MONTH[mon.toLowerCase()] || mon.slice(0, 3)
+    (mon: string) => toShortMon(mon)
   );
   return out;
 }
 
 /**
  * Formats an ISO date string (YYYY-MM-DD) with a 12-hour clock time matching
- * the Meta receipt format: "18 Dec, 2026, 12:43 PM".
+ * the Meta receipt format: "Dec 29, 2026, 7:43 PM".
  */
 export function formatReceiptDateTime(dateISO: string, fallbackDisplay?: string): string {
   const now = new Date();
@@ -88,7 +86,7 @@ export function formatReceiptDateTime(dateISO: string, fallbackDisplay?: string)
   hours = hours % 12 || 12;
   const timePart = `${hours}:${minutes} ${ampm}`;
 
-  // Preserve time if fallbackDisplay already includes AM/PM, always using short month (e.g. Dec)
+  // Preserve time if fallbackDisplay already includes AM/PM, normalized to "Mon D, YYYY, H:MM PM"
   if (fallbackDisplay && /\b\d{1,2}:\d{2}\s*(AM|PM)\b/i.test(fallbackDisplay)) {
     return abbreviateMonthNames(fallbackDisplay);
   }
@@ -98,84 +96,83 @@ export function formatReceiptDateTime(dateISO: string, fallbackDisplay?: string)
     const year = m[1];
     const monthIdx = Math.max(0, Math.min(11, Number(m[2]) - 1));
     const day = Number(m[3]);
-    return `${day} ${SHORT_MONTHS[monthIdx]}, ${year}, ${timePart}`;
+    return `${SHORT_MONTHS[monthIdx]} ${day}, ${year}, ${timePart}`;
   }
 
   return fallbackDisplay
     ? `${abbreviateMonthNames(fallbackDisplay)}, ${timePart}`
-    : `${now.getDate()} ${SHORT_MONTHS[now.getMonth()]}, ${now.getFullYear()}, ${timePart}`;
+    : `${SHORT_MONTHS[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()}, ${timePart}`;
 }
 
 /**
- * Renders the crisp Meta blue infinity loop SVG path onto a high-DPI canvas
- * so jsPDF embeds a razor-sharp logo matching the real receipt PDF.
+ * Shared exact pixel-measured Meta infinity icon + geometric "Meta" wordmark SVG.
+ * Matched against the real Meta receipt PDF (logo 6.03x4.28mm, gap 1.36mm, wordmark 12.64x4.08mm, #1b2a33).
  */
-async function renderMetaInfinityPng(): Promise<string> {
+export const META_LOCKUP_VIEWBOX = '0 0 103 23';
+
+export const META_LOCKUP_PATHS = {
+  backLoop:
+    'M 7.1 20.1 C 3.4 20.1, 2.1 16.5, 2.4 12.3 C 2.7 6.8, 5.2 2.8, 8.9 2.8 C 12.0 2.8, 13.7 6.0, 16.7 12.1 C 19.2 17.2, 20.9 20.1, 24.1 20.1 C 27.7 20.1, 29.0 16.5, 28.7 12.3 C 28.4 6.8, 25.9 2.8, 22.3 2.8',
+  crossingShadow: 'M 13.7 14.3 C 14.9 12.0, 15.9 9.9, 17.1 7.7',
+  frontRibbon:
+    'M 7.1 20.1 C 10.4 20.1, 12.3 16.7, 15.4 10.6 C 17.9 5.6, 19.7 2.8, 22.3 2.8',
+  leftArch: 'M 2.4 12.3 C 2.7 6.8, 5.2 2.8, 8.9 2.8',
+  letterM:
+    'M 38.0 1.9 L 41.3 1.9 L 47.9 13.2 L 54.5 1.9 L 57.8 1.9 L 57.8 21.6 L 55.0 21.6 L 55.0 6.7 L 48.9 17.1 L 46.9 17.1 L 40.8 6.7 L 40.8 21.6 L 38.0 21.6 Z',
+  letterE:
+    'M 68.3 6.8 C 72.6 6.8, 75.2 9.7, 75.2 14.3 L 75.2 15.0 L 63.8 15.0 C 64.1 17.9, 66.0 19.7, 68.8 19.7 C 70.7 19.7, 72.2 18.9, 73.1 17.8 L 74.7 19.4 C 73.3 21.0, 71.2 22.0, 68.6 22.0 C 64.1 22.0, 61.0 18.8, 61.0 14.4 C 61.0 9.9, 64.0 6.8, 68.3 6.8 Z M 63.9 12.9 L 72.4 12.9 C 72.1 10.6, 70.5 9.0, 68.3 9.0 C 66.0 9.0, 64.3 10.6, 63.9 12.9 Z',
+  letterT:
+    'M 79.2 2.8 L 81.9 2.8 L 81.9 7.1 L 87.0 7.1 L 87.0 9.4 L 81.9 9.4 L 81.9 17.0 C 81.9 18.8, 82.7 19.6, 84.5 19.6 C 85.5 19.6, 86.3 19.4, 86.9 19.1 L 86.9 21.4 C 86.1 21.8, 85.1 22.0, 83.9 22.0 C 80.7 22.0, 79.2 20.3, 79.2 17.1 L 79.2 9.4 L 76.9 9.4 L 76.9 7.1 L 79.2 7.1 Z',
+  letterA:
+    'M 95.5 6.8 C 97.8 6.8, 99.5 7.8, 100.4 9.3 L 100.4 7.1 L 103.0 7.1 L 103.0 21.6 L 100.4 21.6 L 100.4 19.4 C 99.5 21.0, 97.7 22.0, 95.3 22.0 C 91.3 22.0, 88.5 18.8, 88.5 14.4 C 88.5 10.0, 91.3 6.8, 95.5 6.8 Z M 95.9 9.2 C 93.1 9.2, 91.3 11.4, 91.3 14.4 C 91.3 17.4, 93.1 19.6, 95.9 19.6 C 98.6 19.6, 100.5 17.4, 100.5 14.4 C 100.5 11.4, 98.6 9.2, 95.9 9.2 Z',
+} as const;
+
+const META_LOCKUP_SVG_INNER = `
+  <defs>
+    <linearGradient id="ml-back" x1="10%" y1="78%" x2="90%" y2="22%">
+      <stop offset="0%" stop-color="#0b62d6"/>
+      <stop offset="48%" stop-color="#0064e0"/>
+      <stop offset="100%" stop-color="#1473e6"/>
+    </linearGradient>
+    <linearGradient id="ml-front" x1="14%" y1="88%" x2="86%" y2="12%">
+      <stop offset="0%" stop-color="#0a66e0"/>
+      <stop offset="42%" stop-color="#1b7ef3"/>
+      <stop offset="78%" stop-color="#2f89f7"/>
+      <stop offset="100%" stop-color="#1570e2"/>
+    </linearGradient>
+    <linearGradient id="ml-arch" x1="0%" y1="90%" x2="100%" y2="15%">
+      <stop offset="0%" stop-color="#0a66e0"/>
+      <stop offset="55%" stop-color="#2c86f4"/>
+      <stop offset="100%" stop-color="#116ee2"/>
+    </linearGradient>
+  </defs>
+  <path d="${META_LOCKUP_PATHS.backLoop}" fill="none" stroke="url(#ml-back)" stroke-width="3.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="${META_LOCKUP_PATHS.crossingShadow}" fill="none" stroke="#003f9e" stroke-opacity="0.2" stroke-width="4.1" stroke-linecap="round"/>
+  <path d="${META_LOCKUP_PATHS.frontRibbon}" fill="none" stroke="url(#ml-front)" stroke-width="3.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="${META_LOCKUP_PATHS.leftArch}" fill="none" stroke="url(#ml-arch)" stroke-width="3.85" stroke-linecap="round"/>
+  <g fill="#1b2a33">
+    <path d="${META_LOCKUP_PATHS.letterM}"/>
+    <path fill-rule="evenodd" d="${META_LOCKUP_PATHS.letterE}"/>
+    <path d="${META_LOCKUP_PATHS.letterT}"/>
+    <path fill-rule="evenodd" d="${META_LOCKUP_PATHS.letterA}"/>
+  </g>
+`.trim();
+
+/**
+ * Renders the crisp Meta infinity logo + exact "Meta" wordmark SVG onto a high-DPI canvas
+ * so jsPDF embeds a razor-sharp lockup identical to the in-app viewer and real receipt PDF.
+ */
+async function renderMetaLockupPng(): Promise<string> {
   if (typeof document === 'undefined') return '';
-  const width = 432;
-  const height = 288;
+  const width = 824;
+  const height = 184;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  const svgMarkup = `
-    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 216 144">
-      <defs>
-        <linearGradient id="ml-back" x1="15%" y1="15%" x2="85%" y2="85%">
-          <stop offset="0%" stop-color="#0064e0"/>
-          <stop offset="55%" stop-color="#0073ee"/>
-          <stop offset="100%" stop-color="#0064e1"/>
-        </linearGradient>
-        <linearGradient id="ml-arch" x1="0%" y1="80%" x2="100%" y2="20%">
-          <stop offset="0%" stop-color="#0064e1"/>
-          <stop offset="50%" stop-color="#0082fb"/>
-          <stop offset="100%" stop-color="#0064e0"/>
-        </linearGradient>
-        <linearGradient id="ml-front" x1="20%" y1="85%" x2="80%" y2="15%">
-          <stop offset="0%" stop-color="#0064e1"/>
-          <stop offset="45%" stop-color="#0082fb"/>
-          <stop offset="100%" stop-color="#0073ee"/>
-        </linearGradient>
-      </defs>
-      <!-- Full continuous back loop & diagonal (top-left to bottom-right) -->
-      <path
-        d="M 52 125 C 26 125, 18 106, 18 82 C 18 46, 36 20, 61 20 C 82 20, 96 42, 118 82 C 134 111, 146 125, 164 125 C 190 125, 198 106, 198 82 C 198 46, 180 20, 155 20"
-        fill="none"
-        stroke="url(#ml-back)"
-        stroke-width="23"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <!-- Soft depth shadow right under the crossing -->
-      <path
-        d="M 94 90 C 102 76, 108 66, 116 52"
-        fill="none"
-        stroke="#00419e"
-        stroke-opacity="0.22"
-        stroke-width="25"
-        stroke-linecap="round"
-      />
-      <!-- Front crossing ribbon (bottom-left to top-right) -->
-      <path
-        d="M 52 125 C 72 125, 86 105, 108 66 C 128 32, 140 20, 155 20"
-        fill="none"
-        stroke="url(#ml-front)"
-        stroke-width="23"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <!-- Subtle highlight on left curve so ribbon feels rounded -->
-      <path
-        d="M 18 82 C 18 46, 36 20, 61 20"
-        fill="none"
-        stroke="url(#ml-arch)"
-        stroke-width="23"
-        stroke-linecap="round"
-      />
-    </svg>
-  `.trim();
+  const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${META_LOCKUP_VIEWBOX}">${META_LOCKUP_SVG_INNER}</svg>`;
 
   const img = new Image();
   const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
@@ -217,87 +214,86 @@ export async function generateMetaReceiptPdfBlob(data: ReceiptPdfData): Promise<
 
   const pageW = 210;
   const pageH = 297;
-  const marginX = 18;
+  const marginX = 17.7;
   const rightX = pageW - marginX;
 
   // Clean white background
   doc.setFillColor(255, 255, 255);
   doc.rect(0, 0, pageW, pageH, 'F');
 
-  // Header: "Receipt for {accountName}"
+  // Header: "Receipt for {accountName}" (exact measured 11.5pt, #1d2129, baseline 19.85mm)
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(12.2);
-  doc.setTextColor(28, 30, 33);
-  doc.text(`Receipt for ${data.accountName.trim() || 'Ad Account'}`, marginX, 20.5);
+  doc.setFontSize(11.5);
+  doc.setTextColor(29, 33, 41);
+  doc.text(`Receipt for ${data.accountName.trim() || 'Ad Account'}`, marginX, 19.85);
 
-  // Sub-header row left: "Account ID: {accountId}"
+  // Sub-header row left: "Account ID: {accountId}" (exact measured 6.9pt, #272b32, baseline 23.75mm)
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.6);
-  doc.setTextColor(55, 59, 64);
-  doc.text(`Account ID: ${data.accountId.trim()}`, marginX, 34);
+  doc.setFontSize(6.9);
+  doc.setTextColor(39, 43, 50);
+  doc.text(`Account ID: ${data.accountId.trim()}`, marginX, 23.75);
 
-  // Sub-header row right: Meta infinity logo + wordmark aligned cleanly
-  const logoPng = await renderMetaInfinityPng();
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(14.5);
-  doc.setTextColor(28, 30, 33);
-  const metaWord = 'Meta';
-  const metaTextW = doc.getTextWidth(metaWord);
-  doc.text(metaWord, rightX - metaTextW, 35);
-  if (logoPng) {
-    doc.addImage(logoPng, 'PNG', rightX - metaTextW - 9.0, 29.5, 8.1, 5.4);
+  // Sub-header row right: exact Meta infinity logo + wordmark lockup (20.03 x 4.47 mm, flush right)
+  const lockupPng = await renderMetaLockupPng();
+  if (lockupPng) {
+    doc.addImage(lockupPng, 'PNG', rightX - 20.03, 20.23, 20.03, 4.47);
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15.5);
+    doc.setTextColor(27, 42, 51);
+    doc.text('Meta', rightX, 24.5, { align: 'right' });
   }
 
-  // First divider line
-  doc.setDrawColor(214, 217, 222);
-  doc.setLineWidth(0.32);
-  doc.line(marginX, 39, rightX, 39);
+  // First divider line (exact measured y = 26.85 mm, #dcdee1)
+  doc.setDrawColor(220, 222, 225);
+  doc.setLineWidth(0.26);
+  doc.line(marginX, 26.85, rightX, 26.85);
 
-  // Left column metadata blocks
+  // Left column metadata blocks (exact pixel-measured baselines & colors)
   const drawMetaField = (label: string, value: string, y: number) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.4);
-    doc.setTextColor(55, 59, 64);
+    doc.setFontSize(6.9);
+    doc.setTextColor(43, 46, 54);
     doc.text(label, marginX, y);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.6);
-    doc.setTextColor(28, 30, 33);
-    doc.text(value, marginX, y + 3.8);
+    doc.setFontSize(6.9);
+    doc.setTextColor(29, 33, 41);
+    doc.text(value, marginX, y + 3.5);
   };
 
-  drawMetaField('Document Date', abbreviateMonthNames(data.documentDate), 53.5);
-  drawMetaField('Payment method', data.paymentMethod.trim() || 'Manual payment', 66.5);
-  drawMetaField('Transaction ID', data.transactionId.trim(), 79.5);
-  drawMetaField('Product Type', data.productType.trim() || 'Meta ads', 92.5);
+  drawMetaField('Document Date', abbreviateMonthNames(data.documentDate), 40.46);
+  drawMetaField('Payment method', data.paymentMethod.trim() || 'Manual payment', 51.35);
+  drawMetaField('Transaction ID', data.transactionId.trim(), 62.05);
+  drawMetaField('Product Type', data.productType.trim() || 'Meta ads', 72.75);
 
-  // Right column summary block
+  // Right column summary block (exact pixel-measured sizes & baselines)
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(28, 30, 33);
-  doc.text(data.status.trim() || 'Funded', rightX, 61.5, { align: 'right' });
+  doc.setFontSize(11.5);
+  doc.setTextColor(29, 33, 41);
+  doc.text(data.status.trim() || 'Funded', rightX, 50.38, { align: 'right' });
 
   const formattedAmt = normalizeReceiptAmount(data.amount);
   const curCode = (data.currency || 'INR').trim().toUpperCase();
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(21);
-  doc.setTextColor(28, 30, 33);
-  doc.text(`${formattedAmt} ${curCode}`, rightX, 71.5, { align: 'right' });
+  doc.setFontSize(22.3);
+  doc.setTextColor(29, 33, 41);
+  doc.text(`${formattedAmt} ${curCode}`, rightX, 61.46, { align: 'right' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.4);
-  doc.setTextColor(55, 59, 64);
-  doc.text(data.reason.trim() || 'No reason available.', rightX, 81, { align: 'right' });
+  doc.setFontSize(6.9);
+  doc.setTextColor(43, 46, 54);
+  doc.text(data.reason.trim() || 'No reason available.', rightX, 67.88, { align: 'right' });
 
-  // Second divider line
-  doc.setDrawColor(214, 217, 222);
-  doc.setLineWidth(0.32);
-  doc.line(marginX, 108, rightX, 108);
+  // Second divider line (exact measured y = 87.75 mm, #c5c8ce)
+  doc.setDrawColor(197, 200, 206);
+  doc.setLineWidth(0.26);
+  doc.line(marginX, 87.75, rightX, 87.75);
 
-  // Bottom-left legal entity footer matching screenshot verbatim
+  // Bottom-left legal entity footer (exact measured 262.75..280.25 mm, #9599a9)
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.4);
-  doc.setTextColor(138, 141, 145);
+  doc.setFontSize(6.9);
+  doc.setTextColor(149, 153, 169);
   const footerLines = [
     'Facebook India Online Services Pvt. Ltd.',
     'DLF Atria Block N, Jacaranda Marg',
@@ -306,10 +302,10 @@ export async function generateMetaReceiptPdfBlob(data: ReceiptPdfData): Promise<
     'GSTIN : 06AABCF5150G1ZZ',
     'PAN : AABCF5150G',
   ];
-  let fy = pageH - 36;
+  let fy = 262.75;
   for (const line of footerLines) {
     doc.text(line, marginX, fy);
-    fy += 3.9;
+    fy += 3.5;
   }
 
   return doc.output('blob');

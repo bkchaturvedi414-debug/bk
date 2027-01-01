@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Download, Pencil, Share2 } from 'lucide-react';
 import {
+  META_LOCKUP_PATHS,
+  META_LOCKUP_VIEWBOX,
   abbreviateMonthNames,
   generateMetaReceiptPdfBlob,
   normalizeReceiptAmount,
@@ -14,66 +16,74 @@ interface ReceiptPdfViewerProps {
   onClose: () => void;
 }
 
-const MetaWordmarkSvg: React.FC = () => (
-  <div className="flex items-center gap-[3.5px] select-none">
-    <svg
-      viewBox="0 0 216 144"
-      className="w-[14px] h-[9.5px] shrink-0"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="rcpt-ml-back" x1="15%" y1="15%" x2="85%" y2="85%">
-          <stop offset="0%" stopColor="#0064e0" />
-          <stop offset="55%" stopColor="#0073ee" />
-          <stop offset="100%" stopColor="#0064e1" />
-        </linearGradient>
-        <linearGradient id="rcpt-ml-arch" x1="0%" y1="80%" x2="100%" y2="20%">
-          <stop offset="0%" stopColor="#0064e1" />
-          <stop offset="50%" stopColor="#0082fb" />
-          <stop offset="100%" stopColor="#0064e0" />
-        </linearGradient>
-        <linearGradient id="rcpt-ml-front" x1="20%" y1="85%" x2="80%" y2="15%">
-          <stop offset="0%" stopColor="#0064e1" />
-          <stop offset="45%" stopColor="#0082fb" />
-          <stop offset="100%" stopColor="#0073ee" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M 52 125 C 26 125, 18 106, 18 82 C 18 46, 36 20, 61 20 C 82 20, 96 42, 118 82 C 134 111, 146 125, 164 125 C 190 125, 198 106, 198 82 C 198 46, 180 20, 155 20"
-        fill="none"
-        stroke="url(#rcpt-ml-back)"
-        strokeWidth="23"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M 94 90 C 102 76, 108 66, 116 52"
-        fill="none"
-        stroke="#00419e"
-        strokeOpacity="0.22"
-        strokeWidth="25"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 52 125 C 72 125, 86 105, 108 66 C 128 32, 140 20, 155 20"
-        fill="none"
-        stroke="url(#rcpt-ml-front)"
-        strokeWidth="23"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M 18 82 C 18 46, 36 20, 61 20"
-        fill="none"
-        stroke="url(#rcpt-ml-arch)"
-        strokeWidth="23"
-        strokeLinecap="round"
-      />
-    </svg>
-    <span className="text-[11px] font-medium tracking-[-0.015em] text-[#1c1e21] leading-none">
-      Meta
-    </span>
-  </div>
+const mm = (v: number): string => `${((v / 210) * 100).toFixed(4)}cqw`;
+const pt = (v: number): string => `${(((v * 0.35278) / 210) * 100).toFixed(4)}cqw`;
+const baselineTop = (baselineMm: number, fontPt: number): string =>
+  `${(((baselineMm - fontPt * 0.35278 * 0.855) / 210) * 100).toFixed(4)}cqw`;
+
+const MetaLockupSvg: React.FC = () => (
+  <svg
+    viewBox={META_LOCKUP_VIEWBOX}
+    className="block select-none"
+    style={{ width: mm(20.03), height: mm(4.47) }}
+    aria-label="Meta"
+  >
+    <defs>
+      <linearGradient id="rcpt-ml-back" x1="10%" y1="78%" x2="90%" y2="22%">
+        <stop offset="0%" stopColor="#0b62d6" />
+        <stop offset="48%" stopColor="#0064e0" />
+        <stop offset="100%" stopColor="#1473e6" />
+      </linearGradient>
+      <linearGradient id="rcpt-ml-front" x1="14%" y1="88%" x2="86%" y2="12%">
+        <stop offset="0%" stopColor="#0a66e0" />
+        <stop offset="42%" stopColor="#1b7ef3" />
+        <stop offset="78%" stopColor="#2f89f7" />
+        <stop offset="100%" stopColor="#1570e2" />
+      </linearGradient>
+      <linearGradient id="rcpt-ml-arch" x1="0%" y1="90%" x2="100%" y2="15%">
+        <stop offset="0%" stopColor="#0a66e0" />
+        <stop offset="55%" stopColor="#2c86f4" />
+        <stop offset="100%" stopColor="#116ee2" />
+      </linearGradient>
+    </defs>
+    <path
+      d={META_LOCKUP_PATHS.backLoop}
+      fill="none"
+      stroke="url(#rcpt-ml-back)"
+      strokeWidth="3.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d={META_LOCKUP_PATHS.crossingShadow}
+      fill="none"
+      stroke="#003f9e"
+      strokeOpacity="0.2"
+      strokeWidth="4.1"
+      strokeLinecap="round"
+    />
+    <path
+      d={META_LOCKUP_PATHS.frontRibbon}
+      fill="none"
+      stroke="url(#rcpt-ml-front)"
+      strokeWidth="3.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d={META_LOCKUP_PATHS.leftArch}
+      fill="none"
+      stroke="url(#rcpt-ml-arch)"
+      strokeWidth="3.85"
+      strokeLinecap="round"
+    />
+    <g fill="#1b2a33">
+      <path d={META_LOCKUP_PATHS.letterM} />
+      <path fillRule="evenodd" d={META_LOCKUP_PATHS.letterE} />
+      <path d={META_LOCKUP_PATHS.letterT} />
+      <path fillRule="evenodd" d={META_LOCKUP_PATHS.letterA} />
+    </g>
+  </svg>
 );
 
 export const ReceiptPdfViewer: React.FC<ReceiptPdfViewerProps> = ({
@@ -204,89 +214,161 @@ export const ReceiptPdfViewer: React.FC<ReceiptPdfViewerProps> = ({
       {/* Scrollable Black Surround with Exact A4 White Receipt Page */}
       <div className="flex-1 overflow-y-auto bg-black flex items-center justify-center py-6 px-0 no-scrollbar">
         <div
-          className="w-full max-w-[420px] aspect-[210/297] bg-white text-[#1c1e21] flex flex-col justify-between shadow-2xl select-text"
-          style={{ padding: '7.2% 8.5% 9.2%' }}
+          className="relative w-full max-w-[420px] aspect-[210/297] bg-white text-[#1d2129] shadow-2xl select-text overflow-hidden font-[Arial,Helvetica,sans-serif]"
+          style={{ containerType: 'inline-size' }}
         >
-          {/* Upper Content */}
-          <div>
-            {/* Receipt Title */}
-            <div className="text-[11px] font-normal text-[#1c1e21] leading-tight">
-              Receipt for {data.accountName}
-            </div>
-
-            {/* Account ID + Meta Logo Row */}
-            <div className="mt-[14px] pb-[7px] border-b border-[#d6d9de] flex items-end justify-between gap-2">
-              <div className="text-[6.8px] text-[#373b40] leading-none pb-[1px] tabular-nums">
-                Account ID: {data.accountId}
-              </div>
-              <MetaWordmarkSvg />
-            </div>
-
-            {/* Two-Column Metadata & Amount Row */}
-            <div className="pt-[16px] pb-[18px] border-b border-[#d6d9de] flex items-start justify-between gap-3">
-              {/* Left Column */}
-              <div className="space-y-[9px] min-w-0">
-                <div>
-                  <div className="text-[6.5px] text-[#373b40] leading-[1.25]">
-                    Document Date
-                  </div>
-                  <div className="text-[6.8px] font-bold text-[#1c1e21] leading-[1.3]">
-                    {abbreviateMonthNames(data.documentDate)}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[6.5px] text-[#373b40] leading-[1.25]">
-                    Payment method
-                  </div>
-                  <div className="text-[6.8px] font-bold text-[#1c1e21] leading-[1.3]">
-                    {data.paymentMethod}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[6.5px] text-[#373b40] leading-[1.25]">
-                    Transaction ID
-                  </div>
-                  <div className="text-[6.8px] font-bold text-[#1c1e21] leading-[1.3] tabular-nums break-all">
-                    {data.transactionId}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[6.5px] text-[#373b40] leading-[1.25]">
-                    Product Type
-                  </div>
-                  <div className="text-[6.8px] font-bold text-[#1c1e21] leading-[1.3]">
-                    {data.productType}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Column */}
-              <div className="text-right shrink-0 pt-[14px]">
-                <div className="text-[8.5px] font-normal text-[#1c1e21] leading-tight">
-                  {data.status}
-                </div>
-                <div className="text-[17.5px] font-normal text-[#1c1e21] leading-[1.15] mt-[3px] tabular-nums tracking-[-0.015em] whitespace-nowrap">
-                  {formattedAmount} {displayCurrency}
-                </div>
-                <div className="text-[6.5px] text-[#373b40] leading-[1.25] mt-[7px]">
-                  {data.reason}
-                </div>
-              </div>
-            </div>
+          {/* Header: Receipt for {accountName} */}
+          <div
+            className="absolute font-normal whitespace-nowrap text-[#1d2129]"
+            style={{
+              left: mm(17.7),
+              top: baselineTop(19.85, 11.5),
+              fontSize: pt(11.5),
+              lineHeight: 1,
+            }}
+          >
+            Receipt for {data.accountName}
           </div>
+
+          {/* Account ID */}
+          <div
+            className="absolute font-normal whitespace-nowrap text-[#272b32]"
+            style={{
+              left: mm(17.7),
+              top: baselineTop(23.75, 6.9),
+              fontSize: pt(6.9),
+              lineHeight: 1,
+            }}
+          >
+            Account ID: {data.accountId}
+          </div>
+
+          {/* Right Meta infinity logo + wordmark lockup */}
+          <div
+            className="absolute"
+            style={{
+              right: mm(17.7),
+              top: mm(20.23),
+            }}
+          >
+            <MetaLockupSvg />
+          </div>
+
+          {/* Divider 1 */}
+          <div
+            className="absolute bg-[#dcdee1]"
+            style={{
+              left: mm(17.7),
+              right: mm(17.7),
+              top: mm(26.85),
+              height: mm(0.26),
+            }}
+          />
+
+          {/* Left metadata fields */}
+          {[
+            { label: 'Document Date', value: abbreviateMonthNames(data.documentDate), y: 40.46 },
+            { label: 'Payment method', value: data.paymentMethod, y: 51.35 },
+            { label: 'Transaction ID', value: data.transactionId, y: 62.05 },
+            { label: 'Product Type', value: data.productType, y: 72.75 },
+          ].map((field) => (
+            <React.Fragment key={field.label}>
+              <div
+                className="absolute font-normal text-[#2b2e36]"
+                style={{
+                  left: mm(17.7),
+                  top: baselineTop(field.y, 6.9),
+                  fontSize: pt(6.9),
+                  lineHeight: 1,
+                }}
+              >
+                {field.label}
+              </div>
+              <div
+                className="absolute font-bold text-[#1d2129] break-all"
+                style={{
+                  left: mm(17.7),
+                  maxWidth: mm(112),
+                  top: baselineTop(field.y + 3.5, 6.9),
+                  fontSize: pt(6.9),
+                  lineHeight: 1,
+                }}
+              >
+                {field.value}
+              </div>
+            </React.Fragment>
+          ))}
+
+          {/* Right column: Status, Amount, Reason */}
+          <div
+            className="absolute text-right font-normal whitespace-nowrap text-[#1d2129]"
+            style={{
+              right: mm(17.7),
+              top: baselineTop(50.38, 11.5),
+              fontSize: pt(11.5),
+              lineHeight: 1,
+            }}
+          >
+            {data.status}
+          </div>
+
+          <div
+            className="absolute text-right font-normal whitespace-nowrap text-[#1d2129]"
+            style={{
+              right: mm(17.7),
+              top: baselineTop(61.46, 22.3),
+              fontSize: pt(22.3),
+              lineHeight: 1,
+            }}
+          >
+            {formattedAmount} {displayCurrency}
+          </div>
+
+          <div
+            className="absolute text-right font-normal whitespace-nowrap text-[#2b2e36]"
+            style={{
+              right: mm(17.7),
+              top: baselineTop(67.88, 6.9),
+              fontSize: pt(6.9),
+              lineHeight: 1,
+            }}
+          >
+            {data.reason}
+          </div>
+
+          {/* Divider 2 */}
+          <div
+            className="absolute bg-[#c5c8ce]"
+            style={{
+              left: mm(17.7),
+              right: mm(17.7),
+              top: mm(87.75),
+              height: mm(0.26),
+            }}
+          />
 
           {/* Bottom-Left Legal Footer matching screenshot verbatim */}
-          <div className="text-[6.4px] text-[#8a8d91] leading-[1.48]">
-            <div>Facebook India Online Services Pvt. Ltd.</div>
-            <div>DLF Atria Block N, Jacaranda Marg</div>
-            <div>DLF City Phase II, Gurugram – 122002 Haryana</div>
-            <div>India</div>
-            <div>GSTIN : 06AABCF5150G1ZZ</div>
-            <div>PAN : AABCF5150G</div>
-          </div>
+          {[
+            'Facebook India Online Services Pvt. Ltd.',
+            'DLF Atria Block N, Jacaranda Marg',
+            'DLF City Phase II, Gurugram – 122002 Haryana',
+            'India',
+            'GSTIN : 06AABCF5150G1ZZ',
+            'PAN : AABCF5150G',
+          ].map((line, idx) => (
+            <div
+              key={line}
+              className="absolute font-normal whitespace-nowrap text-[#9599a9]"
+              style={{
+                left: mm(17.7),
+                top: baselineTop(262.75 + idx * 3.5, 6.9),
+                fontSize: pt(6.9),
+                lineHeight: 1,
+              }}
+            >
+              {line}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -341,7 +423,7 @@ export const ReceiptPdfViewer: React.FC<ReceiptPdfViewerProps> = ({
               type="text"
               value={draft.documentDate}
               onChange={(e) => setDraft((d) => ({ ...d, documentDate: e.target.value }))}
-              placeholder="18 Dec, 2026, 12:43 PM"
+              placeholder="Dec 29, 2026, 7:43 PM"
               className="w-full h-10 px-3 rounded-lg border border-[#ccd0d5] focus:border-[#1868db] focus:outline-none text-[14px]"
             />
           </div>
